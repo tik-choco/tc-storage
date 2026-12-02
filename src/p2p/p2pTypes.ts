@@ -1,6 +1,6 @@
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
 
-export type MistModule = typeof import('../vendor/mistlib-wasm/mistlib_wasm.js')
+export type MistModule = typeof import('@tik-choco/mistlib')
 
 /** The subset of the mistlib surface used to join/leave/observe individual rooms while joined to several at once. */
 export type MistRoomController = Pick<

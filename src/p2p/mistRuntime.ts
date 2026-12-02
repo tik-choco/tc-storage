@@ -1,5 +1,7 @@
 import { readPeers } from './p2pMist.js'
 import type { MistModule } from './p2pTypes.js'
+import { isHandoffRoom } from '../handoff/handoffLink.js'
+import { MistEventId } from './mistEvents.js'
 
 type Bridge = Pick<MistModule, 'register_event_callback' | 'join_room_async' | 'leave_room_id'> & Partial<Pick<MistModule, 'get_neighbors_in_room' | 'is_room_joined'>>
 export type MistEventListener = (...events: unknown[]) => void
@@ -30,12 +32,12 @@ export class MistRuntimeBroker {
           seen = new Set()
           this.peers.set(room, seen)
         }
-        if (event === 5 || event === 0) {
+        if (event === MistEventId.PeerConnected || event === MistEventId.Raw) {
           seen.add(from)
           if ((this.escrowLeases.get(room)?.size || this.rooms.get(room)?.retiringEscrow) && !this.owns(room, folderSyncOwner))
             this.rememberEscrowPeers(room, [from])
         }
-        if (event === 6) seen.delete(from)
+        if (event === MistEventId.PeerDisconnected) seen.delete(from)
       }
       for (const listener of this.listeners.values()) listener(...events)
     })
@@ -48,7 +50,7 @@ export class MistRuntimeBroker {
   }
   /** Escrow cannot retain a room that the app owns or is about to acquire. */
   acquireEscrow(roomId: string, owner: unknown, collision: () => void): Promise<void> {
-    if (this.appReservations.has(roomId) || this.owns(roomId, folderSyncOwner)) {
+    if (isHandoffRoom(roomId) || this.appReservations.has(roomId) || this.owns(roomId, folderSyncOwner)) {
       collision()
       return Promise.reject(new Error('Escrow room conflicts with an app room'))
     }
@@ -59,6 +61,7 @@ export class MistRuntimeBroker {
   }
   acquire(roomId: string, owner: unknown): Promise<void> {
     if (owner !== folderSyncOwner) return this.acquireLease(roomId, owner)
+    if (isHandoffRoom(roomId)) return Promise.reject(new Error('Reserved handoff room'))
     this.appReservations.add(roomId)
     const pending = this.appTransitions.get(roomId)
     if (pending) return pending

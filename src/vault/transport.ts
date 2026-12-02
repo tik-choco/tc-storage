@@ -4,6 +4,7 @@ import { mistRuntime } from '../p2p/mistRuntime.js'
 import { readPeers } from '../p2p/p2pMist.js'
 import { ensureMistRuntimeInitialized, loadMistModule } from '../storage/mistStorage.js'
 import { appRoomConflict, subscribeVaultRooms, withVaultHost } from './host.js'
+import { MistEventId } from '../p2p/mistEvents.js'
 
 export async function vaultMist() {
   const mist = await loadMistModule()
@@ -16,7 +17,7 @@ const storageGet = async (cid: string) => (await vaultMist()).storage_get(cid)
 
 export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportOptions, 'events'>> = {}): EscrowTransport {
   const options = { createNode: createVaultNode, storageAdd, storageGet, ...overrides,
-    events: { raw: 0, peerConnected: 5, peerDisconnected: 6 } }
+    events: { raw: MistEventId.Raw, peerConnected: MistEventId.PeerConnected, peerDisconnected: MistEventId.PeerDisconnected } }
   const blobs = createMistVaultTransport(options)
   const rooms = new Map<string, {
     transport: EscrowTransport; refs: number; joined: Promise<void>; close: () => void
@@ -97,7 +98,7 @@ export function createVaultNode(load = vaultMist): MistNodeLike {
     offEvents?.()
     offRooms?.()
     mistRuntime(api).release(id, owner)
-    for (const peer of peers) onEvent(6, peer, undefined, id)
+    for (const peer of peers) onEvent(MistEventId.PeerDisconnected, peer, undefined, id)
     peers.clear()
   }
   return {
@@ -109,8 +110,8 @@ export function createVaultNode(load = vaultMist): MistNodeLike {
       room = id
       offEvents = broker.subscribe(owner, (event, from, payload, eventRoom) => {
         if (room !== id || eventRoom !== id || typeof from !== 'string' || !broker.owns(id, owner)) return
-        if (event === 5 || event === 0) peers.add(from)
-        else if (event === 6) peers.delete(from)
+        if (event === MistEventId.PeerConnected || event === MistEventId.Raw) peers.add(from)
+        else if (event === MistEventId.PeerDisconnected) peers.delete(from)
         else return
         onEvent(event, from, payload, id)
       })
@@ -124,7 +125,7 @@ export function createVaultNode(load = vaultMist): MistNodeLike {
         const present = readPeers(api.get_neighbors_in_room(id))
         broker.rememberEscrowPeers(id, present)
         for (const peer of present) {
-          if (!peers.has(peer)) { peers.add(peer); onEvent(5, peer, undefined, id) }
+          if (!peers.has(peer)) { peers.add(peer); onEvent(MistEventId.PeerConnected, peer, undefined, id) }
         }
       } catch (error) { leave(); throw error }
     },

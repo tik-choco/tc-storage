@@ -1,3 +1,4 @@
+import { MistEventId } from '../p2p/mistEvents.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useMistShare } from '../p2p/p2p'
 import { FolderEscrowController } from '../app/folderEscrowController'
@@ -132,8 +133,8 @@ it.each([false, true])(
       expect(controller.view.status).not.toBe('error')
     }
     // Unrelated escrow events must not feed app peers or greetings.
-    r.emit(5, 'mistl-daemon', new Uint8Array(), 'escrow-only')
-    r.emit(6, 'mistl-daemon', new Uint8Array(), 'escrow-only')
+    r.emit(MistEventId.PeerConnected, 'mistl-daemon', new Uint8Array(), 'escrow-only')
+    r.emit(MistEventId.PeerDisconnected, 'mistl-daemon', new Uint8Array(), 'escrow-only')
     r.emit(0, 'mistl-daemon', new TextEncoder().encode(JSON.stringify({ type: 'hello', from: 'mistl-daemon', roomId: 'app-A', sentAt: '2026-10-12T00:00:00.000Z', clock: 1 })), 'escrow-only')
     await vi.advanceTimersByTimeAsync(3100)
     expect(onEnvelope).not.toHaveBeenCalled()

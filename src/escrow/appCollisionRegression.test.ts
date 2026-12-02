@@ -1,3 +1,4 @@
+import { MistEventId } from '../p2p/mistEvents.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useMistShare } from '../p2p/p2p'
 import { createMistEscrowTransport } from '../escrow/mistTransport'
@@ -106,7 +107,7 @@ it.each([false, true])('pending escrow retirement purges once before app acquisi
     expect(broker.owns(room, folderSyncOwner)).toBe(false)
     purges.push(peers)
   })
-  b.emit(5, 'event-only-provider', new Uint8Array(), 'overlap')
+  b.emit(MistEventId.PeerConnected, 'event-only-provider', new Uint8Array(), 'overlap')
   if (early) {
     transport.excludeAppPeers!('overlap')
     transport.leave('overlap')
@@ -138,7 +139,7 @@ it('app peer purge removes room bookkeeping once and preserves peers in other ap
   broker.release('overlap', folderSyncOwner)
   const escrow = Symbol()
   await broker.acquireEscrow('overlap', escrow, () => {})
-  b.emit(5, 'shared-peer', new Uint8Array(), 'overlap')
+  b.emit(MistEventId.PeerConnected, 'shared-peer', new Uint8Array(), 'overlap')
   await broker.acquire('overlap', folderSyncOwner)
   expect(h.states.at(-1).current.peersByRoom.overlap).toEqual([])
   expect(h.states.at(-1).current.stablePeersByRoom.overlap).toEqual([])
@@ -210,7 +211,7 @@ it('a peer first visible during replacement app join uses ordinary HELLO without
     b.joins.push(room)
     if (b.joins.length === 2) {
       neighbors = ['late-peer']
-      b.emit(5, 'late-peer', new Uint8Array(), room)
+      b.emit(MistEventId.PeerConnected, 'late-peer', new Uint8Array(), room)
     }
   }
   h.api = b.api

@@ -9,6 +9,7 @@ import {
   Search,
   ArrowUpDown,
   Share2,
+  QrCode,
   Trash2,
   Upload,
   X,
@@ -19,6 +20,7 @@ import type { BrowserDragItem, BrowserReorderTarget, BrowserSortMode, BrowserVie
 import { emptySelectionActions, type SelectionActions } from '../app/appSelectionActions.js'
 import { folderPath, type FileRecord, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
 import { FileTable } from './BrowserTable.js'
+import { handoffText } from '../handoff/i18n.js'
 
 export function BrowserPanel(props: {
   busy: string
@@ -42,6 +44,8 @@ export function BrowserPanel(props: {
   selection?: SelectionActions
   shareImportProgress: Record<string, ShareImportProgress>
   viewMode: BrowserViewMode
+  onReceiveHandoff?: () => void
+  onSendLocalHandoff?: () => void
   onCancelCreateFolder: () => void
   onCancelPendingShare: (share: PendingShare) => void
   onConfirmCreateFolder: () => void
@@ -84,6 +88,10 @@ export function BrowserPanel(props: {
       {props.children}
       <section class="browser-panel">
         <input ref={fileInputRef} class="hidden-input" type="file" multiple onChange={(event) => props.onUploadFiles(event.currentTarget.files)} />
+        <div class="quick-handoff-entry">
+          {props.onSendLocalHandoff ? <button type="button" onClick={props.onSendLocalHandoff}><QrCode size={16} />{handoffText().device}</button> : null}
+          {props.onReceiveHandoff ? <button type="button" onClick={props.onReceiveHandoff}><Download size={16} />{handoffText().receive}</button> : null}
+        </div>
         <BrowserToolbar busy={props.busy} currentFolder={props.currentFolder} currentFolderId={props.currentFolderId} currentPath={currentPath} dropTargetFolderId={props.dropTargetFolderId} query={props.query} selection={selection} sortMode={props.sortMode} viewMode={props.viewMode} onCreateFolder={props.onCreateFolder} onDownloadFolder={props.onDownloadFolder} onMoveTargetDragLeave={props.onMoveTargetDragLeave} onMoveTargetDragOver={props.onMoveTargetDragOver} onMoveTargetDrop={props.onMoveTargetDrop} onOpenFolderPanel={props.onOpenFolderPanel} onOpenFolderSharePanel={props.onOpenFolderSharePanel} onQuery={props.onQuery} onSelectFolder={props.onSelectFolder} onSortMode={props.onSortMode} onUpload={() => fileInputRef.current?.click()} onViewMode={props.onViewMode} />
         <FileTable {...props} selection={selection} />
       </section>
@@ -116,6 +124,9 @@ function SelectionBar(props: { selection: SelectionActions }) {
           {props.selection.moveTargetFolders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}
         </select>
       </label>
+      <button type="button" onClick={props.selection.handoffSelection} disabled={!props.selection.canHandoff} title={handoffText().send}>
+        <QrCode size={16} /><span>{handoffText().send}</span>
+      </button>
       <button type="button" class="danger" onClick={props.selection.requestDeleteSelection} disabled={props.selection.selectedCount === 0} title="Delete selected">
         <Trash2 size={16} />
         <span>Delete</span>

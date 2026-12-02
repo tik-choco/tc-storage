@@ -1,4 +1,5 @@
-import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, EyeOff, Share2, Trash2, X } from 'lucide-preact'
+import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, EyeOff, QrCode, Share2, Trash2, X } from 'lucide-preact'
+import { handoffText } from '../handoff/i18n.js'
 import { useEffect, useState } from 'preact/hooks'
 import type { SyncPeer } from '../app/appTypes.js'
 import { formatBytes, type FileRecord } from '../storage/domain.js'
@@ -18,6 +19,7 @@ export function FileDetailPanel(props: {
   onDelete: (file: FileRecord) => void
   onRename: (file: FileRecord, name: string) => void
   onShare: (file: FileRecord) => void
+  onHandoff?: (file: FileRecord) => void
 }) {
   const [showKey, setShowKey] = useState(false)
   const [technicalOpen, setTechnicalOpen] = useState(false)
@@ -74,6 +76,9 @@ export function FileDetailPanel(props: {
         </div>
       ) : null}
       <div class="preview-actions">
+        {props.onHandoff ? <button type="button" class="secondary wide" onClick={() => props.onHandoff!(props.file)}>
+          <QrCode size={17} /><span>{handoffText().send}</span>
+        </button> : null}
         <button type="button" class="primary wide" onClick={() => props.onShare(props.file)} disabled={props.busy}>
           <Share2 size={17} />
           <span>{props.busy ? 'Sharing' : 'Share'}</span>

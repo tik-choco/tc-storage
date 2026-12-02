@@ -14,6 +14,8 @@ import type { ShareEnvelope } from '../p2p/p2p.js'
 import { createZipBlob, dataUrlToBytes } from '../util/zip.js'
 import { sha256Hex } from '../crypto/crypto.js'
 import { fileBeforeVaultMove, restoredFileCid } from '../vault/localContent.js'
+import { sourceFromDataUrl, verifySource } from '../handoff/source.js'
+import type { HandoffSource } from '../handoff/session.js'
 
 type DownloadTarget = Pick<FileRecord, 'id' | 'name'>
 type FileContentCandidate = { cid: string; passphrase: string; source: string }
@@ -57,7 +59,7 @@ interface FileContentOptions {
   updateDownloadProgress: (file: DownloadTarget, percent: number, requestId: number, label?: string) => void
 }
 
-export function createFileContentActions(options: FileContentOptions): FileContentActions {
+export function createFileContentActions(options: FileContentOptions): FileContentActions & { readHandoffSource(file: FileRecord, signal?: AbortSignal): Promise<HandoffSource> } {
   const loadEscrowContent = options.loadEscrowContent
   const {
     failDownloadProgress, failFileLoadProgress, fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef,
@@ -153,6 +155,60 @@ export function createFileContentActions(options: FileContentOptions): FileConte
   }
 
   const previewCached = (file: FileRecord) => fileContentCacheRef.current[fileContentIdentity(file)]
+
+  /** Unlike ensureFileContent, this path never materializes a folder bundle,
+   * records a storage proof, caches content, requests repair or updates metadata.
+   * Existing CIDs may be read, but no handoff content is ever stored in mist. */
+  async function readHandoffSource(file: FileRecord, signal?: AbortSignal): Promise<HandoffSource> {
+    const checked = async (dataUrl: string | undefined) => {
+      signal?.throwIfAborted()
+      if (!dataUrl) return
+      const source = sourceFromDataUrl(file, dataUrl)
+      if (!await verifySource(source, signal)) throw new Error('File checksum mismatch')
+      signal?.throwIfAborted()
+      assertCurrentContent(file)
+      return source
+    }
+    for (const dataUrl of [file.dataUrl, previewCached(file), fileContentCacheRef.current[file.id]]) {
+      try { const source = await checked(dataUrl); if (source) return source } catch { signal?.throwIfAborted() }
+    }
+    const candidates = fileContentCandidates(file)
+    for (const candidate of candidates) {
+      signal?.throwIfAborted()
+      try {
+        const bundle = await loadEncryptedFile(candidate.cid, candidate.passphrase, storageRuntimeSettings())
+        const source = await checked(bundle.file.dataUrl)
+        if (source) return source
+      } catch { signal?.throwIfAborted() }
+    }
+    const parent = folderBundleContentCandidate(file)
+    if (parent) {
+      signal?.throwIfAborted()
+      try {
+        const bundle = await loadEncryptedFolder(parent.cid, parent.passphrase, storageRuntimeSettings())
+        const entry = bundle.files.find(item => item.id === file.id && sameFileContent(item, file))
+        if (entry) {
+          const source = await checked(entry.dataUrl)
+          if (source) return source
+          if (entry.lastCid) {
+            signal?.throwIfAborted()
+            const content = await loadEncryptedFile(entry.lastCid, parent.passphrase, storageRuntimeSettings())
+            const resolved = await checked(content.file.dataUrl)
+            if (resolved) return resolved
+          }
+        }
+      } catch { signal?.throwIfAborted() }
+    }
+    // Last-resort read of a file already protected by escrow. This existing
+    // loader only reads pinned packs, reconstructs bytes and releases its lease;
+    // unlike ensureFileContent it does not cache or publish the reconstructed file.
+    if (optionsForEscrow(file)) {
+      signal?.throwIfAborted()
+      const source = await checked(await loadEscrowContent!(file))
+      if (source) return source
+    }
+    throw new Error(`File content unavailable: ${file.name}`)
+  }
 
   async function ensureFileContent(file: FileRecord, options: { suppressRepairRequest?: boolean; trackProgress?: boolean } = {}): Promise<FileRecord> {
     const escrowContent = optionsForEscrow(file)
@@ -704,7 +760,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return 'unknown'
   }
 
-  return { canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasPinnedFileContent, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents }
+  return { canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasPinnedFileContent, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents, readHandoffSource }
 }
 
 function shouldRequestFileContentRepair(kind: FileContentFailureKind): boolean {

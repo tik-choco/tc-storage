@@ -5,7 +5,7 @@ import { stripFileContent, type FileBundle, type FileRecord, type FolderBundle, 
 import { describeError } from '../util/errors.js'
 import { debugInfo, debugWarn } from '../util/logging.js'
 
-type MistModule = typeof import('../vendor/mistlib-wasm/mistlib_wasm.js')
+type MistModule = typeof import('@tik-choco/mistlib')
 type NavigatorWithOpfs = Navigator & {
   storage?: StorageManager & {
     getDirectory?: () => Promise<unknown>
@@ -36,8 +36,8 @@ export const mistStorageMaxCapacityMb = 256 * 1024
  * so this MUST equal `MIST_INVITE_SALT`/`MIST_INVITE_CODE` in
  * protocol/docs/data-contracts/reference/mistSignaling.ts exactly, or this
  * app silently splits into its own empty-room island. Duplicated here (not
- * imported) because this app vendors mistlib-wasm directly under
- * src/vendor/ instead of going through the shared wrapper package, and is
+ * imported) because this app uses @tik-choco/mistlib directly instead of
+ * going through the shared wrapper package, and is
  * not one of the apps protocol/scripts/sync-vendored.mjs distributes
  * mistSignaling.ts to -- so there is no automated drift check on this pair.
  */
@@ -58,12 +58,19 @@ function storageWarn(message: string, details?: Record<string, unknown>): void {
   debugWarn('mist-storage', message, details)
 }
 
-export async function loadMistModule(): Promise<MistModule> {
+export async function loadMistModule(options: { guest?: boolean } = {}): Promise<MistModule> {
   if (!mistModulePromise) {
     storageLog('loading mistlib wasm module')
-    mistModulePromise = import('../vendor/mistlib-wasm/mistlib_wasm.js').then(async (module) => {
+    mistModulePromise = import('@tik-choco/mistlib').then(async (module) => {
+      if (options.guest) {
+        // The Vite bridge transform disables native OPFS before any WASM code
+        // can run. Do not silently fall back to a storage-capable runtime.
+        const disable = (module as MistModule & { disableMistOpfsForGuest?: () => void }).disableMistOpfsForGuest
+        if (!disable) throw new Error('Guest mist storage isolation unavailable')
+        disable()
+      }
       await module.default()
-      configureMistStorageCapacity(module)
+      if (!options.guest) configureMistStorageCapacity(module)
       storageLog('mistlib wasm module initialized', storageContextDetails())
       return module
     })
@@ -88,8 +95,10 @@ export function configureMistStorageCapacity(mist: MistConfigBridge, capacityMb 
 export function ensureMistRuntimeInitialized(
   mist: MistRuntimeController,
   settings: MistRuntimeSettings = {},
-  options: { force?: boolean; reason?: string } = {},
+  options: { force?: boolean; reason?: string; guest?: boolean } = {},
 ): void {
+  // Guest startup must never fall back to a persisted node identity.
+  if (options.guest && !settings.nodeId?.trim()) throw new Error('Handoff identity unavailable')
   const runtime = normalizeMistRuntimeSettings(settings)
   const initKey = runtime.nodeId
   if (!options.force && mistRuntimeInitKey === initKey) return
@@ -103,7 +112,7 @@ export function ensureMistRuntimeInitialized(
     storageWarn('mist runtime re-initialized for the same node id; peers must re-learn this node', { reason, nodeId: shortRuntimeValue(runtime.nodeId) })
   }
   storageLog('mist runtime init start', { reason, force: Boolean(options.force), nodeId: shortRuntimeValue(runtime.nodeId) })
-  const initialized = mist.init_with_config(runtime.nodeId, JSON.stringify({ signaling: { mode: 'nostr', nostr: { relays: [], inviteSalt: mistInviteSalt, inviteCode: mistInviteCode } } }))
+  const initialized = mist.init_with_config(runtime.nodeId, JSON.stringify({ ...(options.guest ? { storageSpatialDecayEnabled: false } : {}), signaling: { mode: 'nostr', nostr: { relays: [], inviteSalt: mistInviteSalt, inviteCode: mistInviteCode } } }))
   if (!initialized) {
     // Marking a failed init as done would make every later storage_get fail with no path to
     // recovery (the init is skipped for the same node id); reset instead so the next call retries.

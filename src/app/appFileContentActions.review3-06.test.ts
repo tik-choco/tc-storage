@@ -11,7 +11,7 @@ const native = vi.hoisted(() => ({
   init_with_config: vi.fn(() => true), get_config: () => '{}', set_config: () => true,
   storage_is_pinned: vi.fn(), storage_get: vi.fn(),
 }))
-vi.mock('../vendor/mistlib-wasm/mistlib_wasm.js', () => ({ default: async () => {}, ...native }))
+vi.mock('@tik-choco/mistlib', () => ({ default: async () => {}, ...native }))
 afterEach(() => vi.unstubAllGlobals())
 
 it('reports missing local bytes without fetching an absent chunk of a registered pin', async () => {

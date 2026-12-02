@@ -1,3 +1,4 @@
+import { MistEventId } from './mistEvents.js'
 import { expect, it, vi } from 'vitest'
 import { encodeEscrowMessage, EscrowClient, parseEscrowMessage } from '@tik-choco/mistvault'
 import { createMistEscrowTransport } from '../escrow/mistTransport.js'
@@ -34,14 +35,14 @@ it('reacquires lost native membership when folder escrow and the personal vault 
     expect(api.join_room_async).toHaveBeenCalledTimes(1)
     // The underlying session was lost; the broker still owns both logical leases.
     nativeJoined = false
-    event(6, 'provider', undefined, room)
+    event(MistEventId.PeerDisconnected, 'provider', undefined, room)
     expect(folder.providers.size + personal.providers.size).toBe(0)
     await personal.join(true)
     await folder.join(true)
     expect([folder.providers.size, personal.providers.size]).toEqual([1, 1])
     expect(api.join_room_async).toHaveBeenCalledTimes(2)
     nativeJoined = false
-    event(6, 'provider', undefined, room)
+    event(MistEventId.PeerDisconnected, 'provider', undefined, room)
     await Promise.all([personal.join(true), folder.join(true)])
     expect(api.join_room_async).toHaveBeenCalledTimes(3)
     expect([folder.providers.size, personal.providers.size]).toEqual([1, 1])

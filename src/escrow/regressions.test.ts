@@ -1,3 +1,4 @@
+import { MistEventId } from '../p2p/mistEvents.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { FolderEscrowController } from '../app/folderEscrowController'
 import { buildHead, deriveEscrowKeys, encryptBlob, EscrowClient, headHash, sha256 } from '@tik-choco/mistvault'
@@ -219,7 +220,7 @@ it('released room leases must not retain every historical peer', async () => {
   for (let i = 0; i < 128; i++) {
     const room = 'escrow-' + i
     await broker.acquire(room, owner)
-    emit(5, 'provider-' + i, new Uint8Array(), room)
+    emit(MistEventId.PeerConnected, 'provider-' + i, new Uint8Array(), room)
     broker.release(room, owner)
   }
   expect((broker as unknown as { peers: Map<string, Set<string>> }).peers.size).toBe(0)
@@ -491,12 +492,12 @@ it.each([false, true])('cleans peer state after an unowned pending join complete
   const broker = new MistRuntimeBroker(api as unknown as MistModule)
   const owner = Symbol('pending owner')
   const pending = broker.acquire('room', owner).catch(() => {})
-  emit(5, 'provider', new Uint8Array(), 'room')
+  emit(MistEventId.PeerConnected, 'provider', new Uint8Array(), 'room')
   broker.release('room', owner)
-  emit(5, 'late-before-completion', new Uint8Array(), 'room')
+  emit(MistEventId.PeerConnected, 'late-before-completion', new Uint8Array(), 'room')
   finish()
   await pending
-  emit(5, 'late-after-completion', new Uint8Array(), 'room')
+  emit(MistEventId.PeerConnected, 'late-after-completion', new Uint8Array(), 'room')
   emit(0, 'late-message', new Uint8Array(), 'never-owned')
   const state = broker as unknown as {
     peers: Map<string, Set<string>>

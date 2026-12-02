@@ -1,4 +1,5 @@
 import type { FolderRecord } from '../storage/domain.js'
+import { isHandoffRoom } from '../handoff/handoffLink.js'
 
 /** Include retained folder room IDs even when their room is not currently joined. */
 export function escrowAppRooms(roomIds: readonly string[], folders: readonly FolderRecord[]): string[] {
@@ -6,6 +7,6 @@ export function escrowAppRooms(roomIds: readonly string[], folders: readonly Fol
 }
 
 export function customEscrowRoomError(room: string, appRooms: readonly string[]): 'invalidRoom' | 'roomCollision' | undefined {
-  if (room === 'off' || !/^[A-Za-z0-9_./:-]{1,96}$/.test(room)) return 'invalidRoom'
+  if (isHandoffRoom(room) || room === 'off' || !/^[A-Za-z0-9_./:-]{1,96}$/.test(room)) return 'invalidRoom'
   if (appRooms.includes(room)) return 'roomCollision'
 }

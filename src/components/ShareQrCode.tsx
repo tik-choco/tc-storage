@@ -4,23 +4,23 @@ import { createQrCode } from '../qr/qrCode.js'
 
 const quietZone = 4
 
-export function ShareQrCode(props: { label: string; value: string }) {
+export function ShareQrCode(props: { label: string; value: string; alwaysVisible?: boolean; unavailableText?: { title: string; hint: string } }) {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => setVisible(false), [props.value])
 
   const qrCode = useMemo(() => {
-    if (!visible) return undefined
+    if (!visible && !props.alwaysVisible) return undefined
     try {
       return createQrCode(props.value)
     } catch {
       return undefined
     }
-  }, [props.value, visible])
+  }, [props.value, visible, props.alwaysVisible])
   const viewBoxSize = qrCode ? qrCode.size + quietZone * 2 : 0
   const path = useMemo(() => qrCode ? modulePath(qrCode.modules) : '', [qrCode])
 
-  if (!visible) {
+  if (!visible && !props.alwaysVisible) {
     return (
       <button type="button" class="share-qr-toggle" onClick={() => setVisible(true)} title={`Show ${props.label} QR`}>
         <QrCodeIcon size={16} />
@@ -32,12 +32,12 @@ export function ShareQrCode(props: { label: string; value: string }) {
   if (!qrCode) {
     return (
       <div class="share-qr-card unavailable">
-        <strong>QR unavailable</strong>
-        <span>Share URL is too long</span>
-        <button type="button" class="share-qr-hide" onClick={() => setVisible(false)} title="Hide QR">
+        <strong>{props.unavailableText?.title ?? "QR unavailable"}</strong>
+        <span>{props.unavailableText?.hint ?? "Share URL is too long"}</span>
+        {!props.alwaysVisible ? <button type="button" class="share-qr-hide" onClick={() => setVisible(false)} title="Hide QR">
           <EyeOff size={16} />
           <span>Hide QR</span>
-        </button>
+        </button> : null}
       </div>
     )
   }
@@ -49,10 +49,10 @@ export function ShareQrCode(props: { label: string; value: string }) {
         <path d={path} fill="#0f172a" />
       </svg>
       <span>{props.label} QR</span>
-      <button type="button" class="share-qr-hide" onClick={() => setVisible(false)} title="Hide QR">
+      {!props.alwaysVisible ? <button type="button" class="share-qr-hide" onClick={() => setVisible(false)} title="Hide QR">
         <EyeOff size={16} />
         <span>Hide QR</span>
-      </button>
+      </button> : null}
     </div>
   )
 }

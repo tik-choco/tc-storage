@@ -1,3 +1,4 @@
+import { MistEventId } from '../p2p/mistEvents.js'
 import { describe, expect, it } from 'vitest'
 import { createMistEscrowTransport } from './mistTransport'
 import { folderSyncOwner, mistRuntime } from '../p2p/mistRuntime'
@@ -122,7 +123,7 @@ describe('storage mist transport', () => {
     await transport.join('escrow-room')
     f.emit(0, 'provider', new Uint8Array([1]), 'escrow-room')
     f.emit(0, 'peer-a', new Uint8Array([1]), 'app-room')
-    f.emit(5, 'late-provider', new Uint8Array(), 'escrow-room')
+    f.emit(MistEventId.PeerConnected, 'late-provider', new Uint8Array(), 'escrow-room')
     expect(messages).toEqual(['provider'])
     expect(peers).toContain('late-provider')
     expect(app).toHaveLength(1)
@@ -144,7 +145,7 @@ describe('storage mist transport', () => {
     expect(messages).toEqual(['provider'])
     t.send('escrow', null, new Uint8Array([1]))
     expect(f.sent.at(-1)?.to).toBe('provider')
-    f.emit(6, 'provider', new Uint8Array(), 'escrow')
+    f.emit(MistEventId.PeerDisconnected, 'provider', new Uint8Array(), 'escrow')
     expect(() => t.assertProvider()).toThrow('disconnected')
     expect(() => t.send('escrow', 'other', new Uint8Array())).toThrow('disconnected')
     t.leave('escrow')

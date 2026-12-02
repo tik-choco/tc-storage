@@ -8,6 +8,7 @@ import { ExpandedPreview, FileDetailPanel } from './Preview.js'
 import { ProfilePanel, SettingsPanel } from './SettingsPanels.js'
 import { Sidebar } from './Sidebar.js'
 import { TopSummary } from './TopSummary.js'
+import { QuickHandoffPanel } from './QuickHandoffPanel.js'
 
 interface AppLayoutProps {
   controller: AppController
@@ -79,6 +80,8 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           onOpenFolderSharePanel={c.openFolderSharePanel}
           onPreloadFile={c.preloadFileContent}
           onQuery={c.setQuery}
+          onReceiveHandoff={c.quickHandoff.openReceive}
+          onSendLocalHandoff={c.quickHandoff.openSend}
           onSelectFolder={c.selectFolder}
           onSortMode={c.setBrowserSortMode}
           onShareFile={(file) => void c.shareFile(file)}
@@ -120,6 +123,7 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           onClose={c.closeOnboarding}
         />
       ) : null}
+      {c.quickHandoff.view ? <QuickHandoffPanel handoff={c.quickHandoff} /> : null}
     </main>
   )
 }
@@ -211,6 +215,7 @@ function renderFileDetailPanel(c: AppController) {
           onDelete={c.requestDeleteFile}
           onRename={c.renameFile}
           onShare={(file) => void c.shareFile(file)}
+          onHandoff={file => { c.setDetailFileId(null); void c.quickHandoff.sendStored([file]) }}
         />
       </DraggablePopover>
     </div>

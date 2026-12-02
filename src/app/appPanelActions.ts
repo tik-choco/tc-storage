@@ -3,6 +3,7 @@ import type { SetState } from './appControllerTypes.js'
 import { copyToClipboard } from '../util/clipboard.js'
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
 import { defaultRoomId, type AppSettings } from '../storage/localSettings.js'
+import { isHandoffRoom } from '../handoff/handoffLink.js'
 import { removeJoinedRoom, upsertJoinedRoom, type JoinedRoom } from '../storage/joinedRooms.js'
 import { loadImportKeys, loadPendingShares, saveImportKeys, savePendingShares } from '../share/pendingShares.js'
 import type { LinkedShare } from '../share/shareLinks.js'
@@ -42,6 +43,10 @@ export function createPanelActions(options: PanelOptions) {
   } = options
 
   function saveSettingsDraft() {
+    if (isHandoffRoom(settingsDraft.roomId.trim())) {
+      setNotice({ tone: 'error', text: 'tch- is reserved for one-time QR handoff rooms' })
+      return
+    }
     setSettings(normalizedSettingsDraft())
     setSettingsOpen(false)
     setNotice({ tone: 'success', text: '共有設定を保存しました' })
@@ -57,7 +62,7 @@ export function createPanelActions(options: PanelOptions) {
     const avatarFileId = settingsDraft.avatarFileId && profileImageFiles.some((file) => file.id === settingsDraft.avatarFileId) ? settingsDraft.avatarFileId : ''
     return {
       ...settingsDraft,
-      roomId: settingsDraft.roomId.trim() || defaultRoomId(),
+      roomId: isHandoffRoom(settingsDraft.roomId.trim()) ? settings.roomId : settingsDraft.roomId.trim() || defaultRoomId(),
       nodeId: settings.nodeId,
       identity: settings.identity,
       profileName: settingsDraft.profileName.trim() || 'Local user',
@@ -71,6 +76,7 @@ export function createPanelActions(options: PanelOptions) {
   }
 
   function acceptLinkedShare({ share, key }: LinkedShare): boolean {
+    if (isHandoffRoom(share.roomId)) return false
     const linkedShare = { ...share, autoImport: true }
     const keyValue = pendingShareKey(share)
     // Persist synchronously, before any state update: useShareLinkImport strips the #tc-share

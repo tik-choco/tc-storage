@@ -4,6 +4,7 @@ import { descendantFolderIds } from './appHelpers.js'
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
 
 interface SelectionOptions {
+  onHandoff?: (files: FileRecord[]) => void
   fileRows: FileRecord[]
   files: FileRecord[]
   folderRows: FolderRecord[]
@@ -95,6 +96,8 @@ export function createSelectionActions(options: SelectionOptions) {
     requestDeleteSelection,
     selectedCount,
     selectedItems,
+    canHandoff: selectedFiles.length > 0 && selectedFolders.length === 0 && Boolean(options.onHandoff),
+    handoffSelection: () => { if (selectedFiles.length && !selectedFolders.length) options.onHandoff?.(selectedFiles) },
     setSelection,
     toggleItemSelection,
     toggleSelectAllVisible,
@@ -121,6 +124,8 @@ export function createSelectionActions(options: SelectionOptions) {
 export type SelectionActions = ReturnType<typeof createSelectionActions>
 
 export const emptySelectionActions: SelectionActions = {
+  canHandoff: false,
+  handoffSelection: () => {},
   allVisibleSelected: false,
   clearSelection: () => {},
   isItemSelected: () => false,

@@ -4,6 +4,7 @@ import { loadMistModule, ensureMistRuntimeInitialized } from '../storage/mistSto
 import { mistRuntime } from '../p2p/mistRuntime.js'
 import { readPeers } from '../p2p/p2pMist.js'
 import type { MistModule } from '../p2p/p2pTypes.js'
+import { MistEventId } from '../p2p/mistEvents.js'
 
 const reads = new Map<string, Promise<Uint8Array>>()
 export interface StorageEscrowTransport extends EscrowTransport {
@@ -87,10 +88,10 @@ export function createMistEscrowTransport(
         const broker = mistRuntime(api)
         room.off = broker.subscribe(room.owner, (event, from, payload, transportRoom) => {
           if (transportRoom !== id || typeof from !== 'string' || (provider && from !== provider)) return
-          if (event === 5 || event === 6) {
-            if (event === 6 && provider) lost = true
-            for (const cb of peers.get(id) ?? []) cb(from, event === 5)
-          } else if (event === 0 && payload instanceof Uint8Array && payload.length <= MAX_MESSAGE_BYTES) {
+          if (event === MistEventId.PeerConnected || event === MistEventId.PeerDisconnected) {
+            if (event === MistEventId.PeerDisconnected && provider) lost = true
+            for (const cb of peers.get(id) ?? []) cb(from, event === MistEventId.PeerConnected)
+          } else if (event === MistEventId.Raw && payload instanceof Uint8Array && payload.length <= MAX_MESSAGE_BYTES) {
             for (const cb of messages.get(id) ?? []) cb(from, payload)
           }
         })

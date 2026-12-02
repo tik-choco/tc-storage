@@ -1,23 +1,16 @@
 import { render } from 'preact'
-import { App } from './app.js'
-import { registerServiceWorker } from './pwa.js'
+import { isGuestHandoffEntry, takeHandoffFragment } from './handoff/handoffLink.js'
 import './styles.css'
-import { writeAppManifest } from './storage/appManifest.js'
-import { BUS_VERSION } from './storage/sharedBus.js'
-import { applyThemePreference, loadThemePreference } from './storage/theme.js'
-import { watchVaultLinks } from './vault/link.js'
 
-const stopWatchingVaultLinks = watchVaultLinks()
-import.meta.hot?.dispose(stopWatchingVaultLinks)
-applyThemePreference(loadThemePreference())
-render(<App />, document.getElementById('app')!)
-registerServiceWorker()
+// A handoff link always starts an isolated guest page, even on an existing
+// user's device. Do not evaluate the normal app/vault startup in this branch.
+const guest = isGuestHandoffEntry()
+let fragment = guest ? takeHandoffFragment(true) : undefined
+const root = document.getElementById('app')!
+const startup = guest
+  ? import('./handoff/GuestHandoffApp.js').then(({ GuestHandoffApp }) => {
+    render(<GuestHandoffApp initialLink={() => { const value = fragment; fragment = undefined; return value }} />, root)
+  })
+  : import('./normalStartup.js').then(({ startNormalApp }) => startNormalApp(root))
 
-// protocol の app-manifest.md 参照: 他アプリからの自己申告キャッシュとして起動を記録する
-writeAppManifest({
-  app: 'tc-storage',
-  busVersion: BUS_VERSION,
-  publishes: ['drive-index', 'pdf-viewer-inbox', 'note-inbox'],
-  consumes: ['translations-inbox', 'folder-export', 'storage-drive-inbox', 'note-doc-index', 'town-backup', 'books-backup', 'vrsns2-space-inbox'],
-  reads: [],
-})
+await startup

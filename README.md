@@ -28,6 +28,9 @@ The app provides a drive-like interface for files and folders.
 
 ## Mistlib And Peer Sync Privacy
 
+Mistlib WASM is provided by the pinned `@tik-choco/mistlib` npm dependency.
+Install with `npm ci`; development and production builds no longer fetch or build a separate mistlib source repository.
+
 - Peer sync is used to discover connected devices and exchange sync messages.
 - File and folder data is not stored on a server.
 - File and folder data is encrypted and transferred between peers.

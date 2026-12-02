@@ -69,6 +69,30 @@ const noopViteHmrClientPlugin = (): Plugin => ({
   },
 })
 
+// The native WASM room stack also has a storage responder. Even without an
+// app storage_* call, a native storage request could access the origin's
+// ordinary OPFS. Gate just the WASM OPFS import (not the browser API), so
+// guest transfers can still use their own temporary download directories.
+// Transform the npm package bridge rather than editing its artifact:
+// a package upgrade that changes its shape must fail closed.
+function mistGuestStoragePlugin(): Plugin {
+  return {
+    name: 'tc-storage:mist-guest-opfs',
+    enforce: 'pre',
+    transform(code, id) {
+      const moduleId = id.replace(/\\/g, '/').split('?')[0]
+      const isMistModule = moduleId.endsWith('/node_modules/@tik-choco/mistlib/mistlib_wasm.js')
+      const isOptimizedMist = /\/node_modules\/\.vite\/[^/]+\/@tik-choco_mistlib\.js$/.test(moduleId)
+      if (!isMistModule && !isOptimizedMist) return
+      const bridge = 'const ret = arg0.getDirectory();'
+      if (code.split(bridge).length !== 2) throw new Error('Mistlib OPFS bridge changed; review guest storage isolation')
+      return 'let tcMistOpfsEnabled = true;\n' +
+        'export function disableMistOpfsForGuest() { tcMistOpfsEnabled = false; }\n' +
+        code.replace(bridge, "const ret = tcMistOpfsEnabled ? arg0.getDirectory() : Promise.reject(new DOMException('Guest mist storage disabled', 'NotAllowedError'));")
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const hmrEnabled = env.VITE_HMR_ENABLED !== 'false'
@@ -82,7 +106,12 @@ export default defineConfig(({ mode }) => {
 
   return {
     base,
-    test: { dir: 'src' },
+    // Keep WASM/snippet URLs relative to the real package and run the guest gate.
+    optimizeDeps: { exclude: ['@tik-choco/mistlib'] },
+    test: {
+      dir: 'src',
+      server: { deps: { inline: ['@tik-choco/mistlib'] } },
+    },
     build: {
       rolldownOptions: {
         output: {
@@ -95,6 +124,7 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       !hmrEnabled && noopViteHmrClientPlugin(),
+      mistGuestStoragePlugin(),
       preact(),
     ].filter(Boolean),
     server: {

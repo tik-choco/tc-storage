@@ -1,4 +1,6 @@
 import { loadStoredDidIdentity, publicDidIdentity, type PublicDidIdentity } from '../crypto/didIdentity.js'
+import { defaultRoomIdValue } from './roomDefaults.js'
+export { defaultRoomIdValue } from './roomDefaults.js'
 
 export type AppSettings = {
   roomId: string
@@ -12,8 +14,6 @@ export type AppSettings = {
 
 const settingsKey = 'tc-storage-settings-v1'
 const roomIdKey = 'tc-storage-room-id-v1'
-/** The room a first-time user starts in, so people who haven't customized their room can still find each other. */
-export const defaultRoomIdValue = 'tc-storage-main'
 
 export function loadSettings(): AppSettings {
   const fallback = createDefaultSettings()

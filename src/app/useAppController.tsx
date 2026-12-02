@@ -16,6 +16,7 @@ import { createFolderSyncActions } from './appFolderSyncActions.js'
 import { createMoveActions } from './appMoveActions.js'
 import { createNoteDocInboxActions, noteDocIndexTopic } from './appNoteDocInbox.js'
 import { createPanelActions } from './appPanelActions.js'
+import { createPapersBackupInboxActions, papersBackupTopic } from './appPapersBackupInbox.js'
 import { createPeerActions } from './appPeerActions.js'
 import { createSelectionActions } from './appSelectionActions.js'
 import { createShareImportActions } from './appShareImportActions.js'
@@ -38,6 +39,7 @@ import { useAppEffects } from './useAppEffects.js'
 import { useProfileAvatarPicker } from '../hooks/useProfileAvatarPicker.js'
 import { useTransferProgress } from '../hooks/useTransferProgress.js'
 import { useVaultLinkSettings } from '../vault/link.js'
+import { useHandoffIdentity, useQuickHandoff } from './useQuickHandoff.js'
 
 export function useAppController() {
   const {
@@ -198,6 +200,14 @@ export function useAppController() {
     if (existing) booksBackupInbox.importFromBackup(existing)
     return subscribeShared(booksBackupTopic, (record) => booksBackupInbox.importFromBackup(record))
   }, [])
+  // Auto-import tc-papers's full review-data backup, kept as a single
+  // auto-updating file in a dedicated "TC Papers" folder.
+  const papersBackupInbox = useMemo(() => createPapersBackupInboxActions({ snapshotRef, setSnapshot, settingsRef, folderKeysRef, setFolderKeys, setFileContentCache }), [])
+  useEffect(() => {
+    const existing = readShared(papersBackupTopic)
+    if (existing) papersBackupInbox.importFromBackup(existing)
+    return subscribeShared(papersBackupTopic, (record) => papersBackupInbox.importFromBackup(record))
+  }, [])
   // Auto-import tc-vrsns2's (TC Space) catalog snapshot, one file per
   // avatar/world/object, into a dedicated "TC Space" folder.
   const vrsns2SpaceInbox = useMemo(() => createVrsns2SpaceInboxActions({ snapshotRef, setSnapshot, settingsRef, folderKeysRef, setFolderKeys, setFileContentCache }), [])
@@ -216,7 +226,8 @@ export function useAppController() {
     return () => window.clearTimeout(timer)
   }, [snapshot])
   useEffect(() => subscribeOnboardingRequests(() => setOnboardingOpen(true)), [])
-  const selection = createSelectionActions({ fileRows, files, folderRows, folders, moveActions, selectedItems, setDeleteRequest, setNotice, setSelectedItems })
+  const quickHandoff = useQuickHandoff({ identity: useHandoffIdentity(settings.nodeId), name: settings.profileName, readSource: fileContent.readHandoffSource })
+  const selection = createSelectionActions({ fileRows, files, folderRows, folders, moveActions, selectedItems, setDeleteRequest, setNotice, setSelectedItems, onHandoff: quickHandoff.sendStored })
   const dragDrop = createDragDropActions({ announceFolderChange: folderSync.announceFolderChange, browserViewMode, currentFolderId, dragItemRef, dragItemsRef, moveActions, scheduleFolderSync: folderSync.scheduleFolderSync, selectedItems, setDragActive, setDragItem, setDropTargetFolderId, setNotice, setReorderTarget, setSelectedItems, setSnapshot, settings, snapshotRef, uploadFiles: fileActions.uploadFiles })
   const avatarPicker = useProfileAvatarPicker({ canResolveFileContent: fileContent.canResolveFileContent, ensureFileContent: fileContent.ensureFileContent, fileContentCacheRef, fileDataUrls, preloadFileContent: fileContent.preloadFileContent, profileImageFiles, selectedAvatarFileId: settingsDraft.avatarFileId, setNotice, setSettingsDraft })
 
@@ -341,6 +352,7 @@ export function useAppController() {
   }
 
   return {
+    quickHandoff,
     avatarUrl,
     beginCreateFolder: folderActions.beginCreateFolder,
     beginItemDrag: dragDrop.beginItemDrag,

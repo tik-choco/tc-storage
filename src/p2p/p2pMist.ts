@@ -1,4 +1,5 @@
-import { defaultRoomIdValue, type AppSettings } from '../storage/localSettings.js'
+import type { AppSettings } from '../storage/localSettings.js'
+import { defaultRoomIdValue } from '../storage/roomDefaults.js'
 import { ensureMistRuntimeInitialized } from '../storage/mistStorage.js'
 import type { MistModule } from './p2pTypes.js'
 import { folderSyncOwner, mistRuntime } from './mistRuntime.js'

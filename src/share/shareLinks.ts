@@ -8,6 +8,7 @@ import { removeFolderRouteFromUrl } from '../folder/folderRoute.js'
 import { customEscrowRoomError } from '../escrow/appRooms.js'
 import { escrowMessages } from '../escrow/i18n.js'
 import type { ShareProfile } from '../p2p/p2p.js'
+import { isHandoffRoom } from '../handoff/handoffLink.js'
 
 type ShareKind = 'folder-share' | 'file-share'
 
@@ -118,7 +119,7 @@ function isShareLinkPayload(value: unknown): value is ShareLinkPayload {
     payload &&
       payload.v === 1 &&
       (payload.type === 'folder-share' || payload.type === 'file-share') &&
-      typeof payload.roomId === 'string' &&
+      typeof payload.roomId === 'string' && !isHandoffRoom(payload.roomId) &&
       (payload.mistl === undefined || payload.mistl === 'off' || typeof payload.mistl === 'string' && /^[A-Za-z0-9_./:-]{1,96}$/.test(payload.mistl)) &&
       (payload.clock === undefined || typeof payload.clock === 'number') &&
       (payload.accessGrantMode === undefined || payload.accessGrantMode === 'owner' || payload.accessGrantMode === 'shared') &&
