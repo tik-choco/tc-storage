@@ -1,5 +1,5 @@
-import type { EscrowTransport } from './client'
-import { MAX_MESSAGE_BYTES } from './protocol'
+import { MAX_MESSAGE_BYTES } from '@tik-choco/mistvault'
+import type { EscrowTransport } from '@tik-choco/mistvault'
 import { loadMistModule, ensureMistRuntimeInitialized } from '../storage/mistStorage.js'
 import { mistRuntime } from '../p2p/mistRuntime.js'
 import { readPeers } from '../p2p/p2pMist.js'
@@ -35,6 +35,7 @@ export function createMistEscrowTransport(
   const peers = new Map<string, Set<(id: string, joined: boolean) => void>>()
   const collisions = new Set<(room: string) => void>()
   const pins = new Set<string>()
+  let pinsReleased = false
   let mist: MistModule | undefined
   let lost = false
   const assertProvider = () => {
@@ -136,7 +137,14 @@ export function createMistEscrowTransport(
     onPeer: (id, cb) => subscribe(peers, id, cb),
     async storageAdd(name, bytes) {
       assertProvider()
-      const cid = await (await load()).storage_add_pinned(name, bytes)
+      const api = await load()
+      if (pinsReleased) throw new Error('Escrow transaction closed')
+      const cid = await api.storage_add_pinned(name, bytes)
+      // Native adds can finish after the client has cancelled the save and released its pins.
+      if (pinsReleased) {
+        await api.storage_unpin(cid)
+        throw new Error('Escrow transaction closed')
+      }
       pins.add(cid)
       assertProvider()
       return cid
@@ -158,10 +166,11 @@ export function createMistEscrowTransport(
       })
     },
     async releasePins() {
+      pinsReleased = true
       if (!mist) return
       for (const cid of pins) {
-        await mist.storage_unpin(cid).catch(() => {})
         pins.delete(cid)
+        await mist.storage_unpin(cid).catch(() => {})
       }
     },
   }

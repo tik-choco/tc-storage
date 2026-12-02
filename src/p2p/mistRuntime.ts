@@ -1,7 +1,7 @@
 import { readPeers } from './p2pMist.js'
 import type { MistModule } from './p2pTypes.js'
 
-type Bridge = Pick<MistModule, 'register_event_callback' | 'join_room_async' | 'leave_room_id'> & Partial<Pick<MistModule, 'get_neighbors_in_room'>>
+type Bridge = Pick<MistModule, 'register_event_callback' | 'join_room_async' | 'leave_room_id'> & Partial<Pick<MistModule, 'get_neighbors_in_room' | 'is_room_joined'>>
 export type MistEventListener = (...events: unknown[]) => void
 interface Room {
   owners: Set<unknown>
@@ -127,7 +127,8 @@ export class MistRuntimeBroker {
   }
   private join(id: string, room: Room): Promise<void> {
     if (room.pending) return room.pending
-    if (room.joined) return Promise.resolve()
+    if (room.joined && this.mist.is_room_joined?.(id) !== false) return Promise.resolve()
+    room.joined = false
     room.pending = this.mist
       .join_room_async(id)
       .then(() => {

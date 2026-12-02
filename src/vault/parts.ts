@@ -1,0 +1,54 @@
+import { DEFAULT_MAX_PART_BYTES, type VaultParts } from '@tik-choco/mistvault'
+import { sha256Hex } from '../crypto/crypto.js'
+import { withVaultHost, type VaultHost } from './host.js'
+import type { VaultState } from './state.js'
+import { vaultText } from './i18n.js'
+
+function checksum(id: string) {
+  if (!/^f:[a-f0-9]{64}$/.test(id)) throw new Error(vaultText().invalidPart)
+  return id.slice(2)
+}
+const references = (host: VaultHost, hash: string) => host.getSnapshot().files.filter(f => !f.deletedAt && f.checksum === hash)
+
+export const parts: VaultParts<VaultState> = {
+  list(state) {
+    // readBrowserFile and the edit/inbox paths stamp the SHA-256 and raw byte count.
+    const sizes = new Map<string, number>()
+    for (const f of state.files) if (!f.deletedAt) sizes.set('f:' + f.checksum, f.size)
+    return [...sizes.keys()].sort().map(id => ({ id, size: sizes.get(id)! }))
+  },
+  async read(id) {
+    const hash = checksum(id)
+    return withVaultHost(async host => {
+      for (const f of references(host, hash)) {
+        let bytes: Uint8Array
+        try { bytes = await host.readFileBytes(f) } catch { continue }
+        if (bytes.length !== f.size || await sha256Hex(bytes) !== hash) throw new Error(vaultText().invalidPart)
+        return bytes
+      }
+      return null // Missing content is an omission, not a failed main checkpoint.
+    })
+  },
+  async has(id) {
+    const hash = checksum(id)
+    return withVaultHost(async host => {
+      const files = references(host, hash)
+      // Every alias must be openable, including copies encrypted under different keys.
+      for (const f of files) if (!await host.hasFileBytes(f)) return false
+      return files.length > 0
+    })
+  },
+  async write(id, bytes) {
+    const hash = checksum(id)
+    if (bytes.length > DEFAULT_MAX_PART_BYTES || await sha256Hex(bytes) !== hash) throw new Error(vaultText().invalidPart)
+    await withVaultHost(async host => {
+      const files = references(host, hash)
+      if (files.some(f => f.size !== bytes.length)) throw new Error(vaultText().invalidPart)
+      let failure: unknown
+      for (const f of files) {
+        try { await host.installFileBytes(f, bytes) } catch (error) { failure = error }
+      }
+      if (failure) throw failure
+    })
+  },
+}

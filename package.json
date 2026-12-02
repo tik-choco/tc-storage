@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@pixiv/three-vrm": "^3.4.2",
+    "@tik-choco/mistvault": "^0.3.1",
     "dompurify": "^3.2.4",
     "lucide-preact": "^1.14.0",
     "marked": "^17.0.5",

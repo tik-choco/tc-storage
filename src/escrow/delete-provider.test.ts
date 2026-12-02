@@ -1,8 +1,15 @@
 import { expect, it, vi } from 'vitest'
-import { EscrowClient, type EscrowTransport } from './client'
-import { deleteSigningPayload, headHash, signHead, type EscrowHead } from './head'
-import { deriveEscrowKeys, fromBase64url } from './crypto'
-import { encodeEscrowMessage, parseEscrowMessage, type EscrowMessage } from './protocol'
+import {
+  deleteSigningPayload,
+  deriveEscrowKeys,
+  encodeEscrowMessage,
+  EscrowClient,
+  fromBase64url,
+  headHash,
+  parseEscrowMessage,
+  signHead,
+} from '@tik-choco/mistvault'
+import type { EscrowHead, EscrowMessage, EscrowTransport } from '@tik-choco/mistvault'
 import { vector } from './vectors.fixture'
 
 async function providerModel() {
@@ -260,7 +267,7 @@ async function rotateHeads(client: EscrowClient, current: EscrowHead, count = 10
   }
 }
 
-it.each(['evicted', 'rediscovered'] as const)('deletes every known copy of an %s head, including absent providers', async state => {
+it.each(['evicted', 'rediscovered'] as const)('deletes reachable copies of an %s head but reports incomplete provenance', async state => {
   const { client, current, stored, sent, emit } = await providerModel()
   try {
     expect(await client.put(current)).toMatchObject({ type: 'ack' })
@@ -269,7 +276,7 @@ it.each(['evicted', 'rediscovered'] as const)('deletes every known copy of an %s
     stored.set('a-small', current); stored.set('b-large', current)
     if (state === 'rediscovered') expect(await client.getHead(current.slot)).toEqual(current)
     emit('c-absent', { v: 1, type: 'escrow_provider', version: 1, maxBlob: 1024, features: ['delete'] })
-    expect(await client.deleteSlot(vector.input.app, vector.input.roomId, current)).toEqual({ type: 'deleted' })
+    expect(await client.deleteSlot(vector.input.app, vector.input.roomId, current)).toMatchObject({ type: 'error', code: 'transport' })
     expect(stored.get('a-small')).toBeNull(); expect(stored.get('b-large')).toBeNull()
     expect(sent.filter(s => s.type === 'escrow_delete').map(s => s.to).sort()).toEqual(['a-small', 'b-large', 'c-absent'])
   } finally { client.dispose() }
@@ -372,7 +379,7 @@ it('keeps the most recently accessed head when rotating a full slot history', as
     expect(await client.deleteSlot(vector.input.app, vector.input.roomId, current)).toEqual({ type: 'deleted' })
     expect(sent.filter(s => s.type === 'escrow_delete').map(s => s.to)).toEqual(['b-large'])
     stored.set('b-large', oldest)
-    expect(await client.deleteSlot(vector.input.app, vector.input.roomId, oldest)).toEqual({ type: 'deleted' })
+    expect(await client.deleteSlot(vector.input.app, vector.input.roomId, oldest)).toMatchObject({ type: 'error', code: 'transport' })
     expect(sent.filter(s => s.type === 'escrow_delete').slice(1).map(s => s.to).sort()).toEqual(['a-small', 'b-large'])
   } finally { client.dispose() }
 }, 30000)

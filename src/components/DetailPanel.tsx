@@ -1,10 +1,12 @@
 import { Check, Copy, Download, ShieldCheck, Trash2, UserRound, X } from 'lucide-preact'
+import { useVault } from '@tik-choco/mistvault/preact'
 import { useState } from 'preact/hooks'
 import type { FolderAccessMode, FolderAccessRequest, FolderPanelMode, SyncPeer } from '../app/appTypes.js'
 import type { FolderColor, FolderRecord } from '../storage/domain.js'
 import { dateLabel, shortNode } from '../util/format.js'
 import { ShareQrCode } from './ShareQrCode.js'
 import type { FolderEscrowView } from '../app/folderEscrowController.js'
+import { vault } from '../vault/index.js'
 import { FolderEscrowSettings } from './FolderEscrowSettings.js'
 
 const folderColors: FolderColor[] = ['teal', 'blue', 'amber', 'rose', 'slate']
@@ -19,6 +21,7 @@ export function FolderPanel(props: {
   escrowView?: FolderEscrowView
   escrowAppRoomIds?: string[]
   onEscrowChange?: (setting: NonNullable<FolderRecord['escrow']>) => void
+  onOpenSettings?: () => void
   onAccessModeChange: (mode: FolderAccessMode) => void
   onApproveAccess: (request: FolderAccessRequest) => void
   onCopy: (value: string, label: string) => void
@@ -86,12 +89,18 @@ function FolderShareSettings(props: {
   escrowView?: FolderEscrowView
   escrowAppRoomIds?: string[]
   onEscrowChange?: (setting: NonNullable<FolderRecord['escrow']>) => void
+  onOpenSettings?: () => void
   onAccessModeChange: (mode: FolderAccessMode) => void
   onApproveAccess: (request: FolderAccessRequest) => void
   onCopy: (value: string, label: string) => void
   onPatchFolder: (patch: Partial<FolderRecord>) => void
   onRejectAccess: (request: FolderAccessRequest) => void
 }) {
+  const personalVault = useVault(vault)
+  const personalVaultRoom = personalVault.mode !== 'off' && personalVault.appEnabled && personalVault.hasCode
+    ? personalVault.room
+    : undefined
+
   return (
     <form class="folder-settings" onSubmit={(event) => event.preventDefault()}>
       {props.folder.shareEnabled ? (
@@ -108,7 +117,17 @@ function FolderShareSettings(props: {
             <AccessRequests requests={props.accessRequests} onApprove={props.onApproveAccess} onReject={props.onRejectAccess} />
           ) : null}
           <SyncPeers peers={props.syncPeers} />
-          {props.onEscrowChange ? <FolderEscrowSettings key={props.folder.id} folder={props.folder} view={props.escrowView} appRoomIds={props.escrowAppRoomIds ?? []} onChange={props.onEscrowChange} onCopy={props.onCopy} /> : null}
+          {props.onEscrowChange ? (
+            <FolderEscrowSettings
+              key={props.folder.id}
+              folder={props.folder}
+              view={props.escrowView}
+              appRoomIds={props.escrowAppRoomIds ?? []}
+              personalVaultRoom={personalVaultRoom}
+              onChange={props.onEscrowChange}
+              onOpenSettings={props.onOpenSettings}
+            />
+          ) : null}
           <label class="check-line">
             <input type="checkbox" checked={props.folder.shareEnabled} onChange={(event) => props.onPatchFolder({ shareEnabled: event.currentTarget.checked })} />
             <span>Shared folder</span>

@@ -79,6 +79,149 @@
   gap: 12px;
 }
 
+.mv-panel.folder-vault {
+  display: grid;
+  gap: .85rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--mv-border);
+  color-scheme: inherit;
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
+
+.folder-vault .folder-vault-heading {
+  display: grid;
+  gap: .4rem;
+}
+
+.folder-vault .folder-vault-heading h2,
+.folder-vault .mv-status-text {
+  margin: 0;
+}
+
+.folder-vault button.folder-vault-settings-link {
+  min-height: 24px;
+  padding: 0 .15rem;
+  border: 0;
+  border-radius: 0;
+  color: var(--mv-accent);
+  text-decoration: underline;
+}
+
+.folder-vault .mv-status-text[data-state=ready] strong::before,
+.folder-vault .mv-status-text[data-state=saved] strong::before {
+  background: var(--success);
+}
+
+.folder-vault .mv-status-text[data-state=searching] strong::before,
+.folder-vault .mv-status-text[data-state=saved-with-omissions] strong::before {
+  background: var(--warn-text);
+}
+
+.folder-vault-progress {
+  display: grid;
+  gap: .25rem;
+  margin-top: .45rem;
+  font-size: .9em;
+}
+
+.folder-vault-progress progress {
+  width: 100%;
+  height: .65rem;
+  accent-color: var(--mv-accent);
+}
+
+.folder-vault-warning {
+  padding: .65rem .75rem;
+  border: 1px solid var(--warn-border);
+  border-radius: .5rem;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.folder-vault-setup,
+.folder-vault .folder-vault-modes {
+  display: grid;
+  gap: .5rem;
+  min-width: 0;
+  margin: 0;
+  padding: .75rem;
+  border: 1px solid var(--mv-border);
+  border-radius: .75rem;
+}
+
+.folder-vault-steps {
+  display: grid;
+  gap: .5rem;
+  margin: 0;
+  padding-inline-start: 1.3rem;
+}
+
+.folder-vault-steps .folder-vault-room,
+.folder-vault-steps .mv-actions,
+.folder-vault-steps code {
+  margin-top: .45rem;
+}
+
+.folder-vault-steps code {
+  display: block;
+  padding: .4rem .5rem;
+  border-radius: .35rem;
+  background: var(--surface-3);
+  user-select: all;
+}
+
+.folder-vault .folder-vault-room {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.folder-vault-modes legend {
+  padding-inline: .25rem;
+  font-weight: 700;
+}
+
+.folder-vault .folder-vault-mode {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .5rem;
+  cursor: pointer;
+}
+
+.folder-vault .folder-vault-mode input[type=radio] {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: .16rem 0 0;
+  padding: 0;
+  accent-color: var(--mv-accent);
+}
+
+.folder-vault-mode .mv-muted {
+  display: block;
+  font-weight: 400;
+}
+
+.folder-vault-custom {
+  display: grid;
+  gap: .5rem;
+  padding-top: .25rem;
+}
+
+.folder-vault-details {
+  margin: 0;
+}
+
+.folder-vault-details dt {
+  color: var(--mv-muted);
+}
+
+.folder-vault-details dd {
+  margin: 0;
+}
+
 .key-display {
   display: grid;
   grid-template-columns: minmax(0, 1fr) repeat(3, 36px);

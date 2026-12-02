@@ -12,9 +12,8 @@ import {
   CHECKPOINT_SCHEMA,
 } from '../folder/folderCheckpoint'
 import type { FolderCheckpoint, PackEntry, RetiredPack } from '../folder/folderCheckpoint'
-import type { DeleteResult } from './client'
-import { sha256, utf8 } from './crypto'
-import type { EscrowHead } from './head'
+import { buildHead, deriveEscrowKeys, sha256, utf8 } from '@tik-choco/mistvault'
+import type { DeleteResult, EscrowHead } from '@tik-choco/mistvault'
 import { escrowMessages } from './i18n'
 import { GcServer, controller, empty, file, manifest, resetHarness, session, sources, time } from './contentPackGcHarness'
 
@@ -204,7 +203,7 @@ describe('sweepDeleting', () => {
     const { packs } = await buildContentPacks(tx, 'root', 'secret', s.files, null, async () => bytes)
     const pack = packs[0]
     const entry: RetiredPack = { digest: pack.digest, nonce: pack.nonce, since: 1, seq: 1, head: pack.head }
-    return { pack, entry }
+    return { pack, entry, server, tx }
   }
   const make = (head: EscrowHead | null, deleteSlot: () => Promise<DeleteResult>, features: string[] = ['delete']) => {
     const client = {
@@ -214,11 +213,11 @@ describe('sweepDeleting', () => {
     }
     return { client, assertProvider: () => {} }
   }
-  it('drops entries whose slot is gone without sending a delete', async () => {
+  it('confirms an empty slot with an idempotent delete', async () => {
     const { entry } = await realPack()
     const s = make(null, async () => ({ type: 'deleted' }))
     expect(await sweepDeleting(s, 'root', 'secret', [entry])).toEqual([])
-    expect(s.client.deleteSlot).not.toHaveBeenCalled()
+    expect(s.client.deleteSlot).toHaveBeenCalledExactlyOnceWith(PACK_APP, packInput('root', 'secret', entry.digest, entry.nonce), entry.head)
   })
   it('drops an entry only on a deleted result, using the exact pinned head and input', async () => {
     const { pack, entry } = await realPack()
@@ -226,6 +225,26 @@ describe('sweepDeleting', () => {
     expect(await sweepDeleting(s, 'root', 'secret', [entry])).toEqual([])
     expect(s.client.deleteSlot).toHaveBeenCalledWith(PACK_APP, packInput('root', 'secret', pack.digest, pack.nonce), pack.head)
   })
+  it('keeps the pack queued when DELETE is acknowledged after its provenance was evicted', async () => {
+    const { entry, server, tx } = await realPack()
+    const keys = await deriveEscrowKeys('test', 'other-slots')
+    // Read enough distinct, signed heads to evict the earlier pack PUT from the real client's history.
+    for (let i = 0; i < 1024; i++) {
+      const slot = i.toString(16).padStart(32, '0')
+      const head = await buildHead({ ...keys, slot }, {
+        seq: 1, parent: null, schema: 'test/1', comp: 'none', size: 28, cid: 'test', sha256: '0'.repeat(64),
+      })
+      server.slots.set(slot, head)
+      await tx.client.getHead(slot)
+      server.slots.delete(slot)
+    }
+    const remove = vi.spyOn(tx.client, 'deleteSlot')
+    expect(await sweepDeleting(tx, 'root', 'secret', [entry])).toEqual([entry])
+    expect(remove).toHaveBeenCalledTimes(1)
+    await expect(remove.mock.results[0].value).resolves.toMatchObject({ type: 'error', code: 'transport' })
+    expect(server.deleteLog).toEqual([entry.head.slot])
+    expect(server.slots.has(entry.head.slot)).toBe(false)
+  }, 30000)
   it.each([
     ['conflict', { type: 'conflict', head: null }],
     ['busy', { type: 'error', code: 'busy', message: 'busy' }],
@@ -246,9 +265,9 @@ describe('sweepDeleting', () => {
     const other = make({ ...pack.head, sha256: 'f'.repeat(64) }, async () => ({ type: 'deleted' }))
     expect(await sweepDeleting(other, 'root', 'secret', [entry])).toEqual([entry])
     expect(other.client.deleteSlot).not.toHaveBeenCalled()
-    // A legacy provider that no longer holds the slot still lets the entry go.
+    // A legacy provider cannot confirm a DELETE, including when its own slot is empty.
     const gone = make(null, async () => ({ type: 'deleted' }), [])
-    expect(await sweepDeleting(gone, 'root', 'secret', [entry])).toEqual([])
+    expect(await sweepDeleting(gone, 'root', 'secret', [entry])).toEqual([entry])
   })
   it('lets a lost provider abort the transaction instead of being swallowed', async () => {
     const { pack, entry } = await realPack()
@@ -274,7 +293,7 @@ describe('pack lifecycle through the manifest CAS', () => {
     expect(m1.retired).toEqual([])
     expect(m2.retired).toEqual([])
     expect(m2.retained).toEqual(m1.packs)
-    expect(m3.retired).toEqual([{ digest: a.digest, nonce: a.nonce, since: now, seq: 3, head: a.head }])
+    expect(m3.retired).toEqual([{ digest: a.digest, nonce: a.nonce, since: now, seq: 3, head: a.head, holders: ['provider-a'] }])
     expect(m3.retained).toEqual(m2.packs)
     expect(m3.deleting).toEqual([])
     expect(r.c.view.slotsInUse).toBe(4)

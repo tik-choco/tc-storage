@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createMistEscrowTransport } from './mistTransport'
 import { folderSyncOwner, mistRuntime } from '../p2p/mistRuntime'
 import type { MistModule } from '../p2p/p2pTypes'
-import { MAX_MESSAGE_BYTES } from './protocol'
+import { createMistVaultTransport, MAX_MESSAGE_BYTES } from '@tik-choco/mistvault'
+import { registerVaultHost, type VaultHost } from '../vault/host'
+import { createVaultNode } from '../vault/transport'
 
 function fixture() {
   let callback: (...events: unknown[]) => void = () => {},
@@ -60,6 +62,48 @@ function fixture() {
   }
 }
 describe('storage mist transport', () => {
+  it.each(['folder', 'personal'] as const)('keeps the other vault in a shared room when the %s vault leaves', async (first) => {
+    const f = fixture()
+    const room = 'shared-vault-room'
+    const load = async () => f.api
+    const unregister = registerVaultHost({ appRooms: () => ['app-room'] } as VaultHost)
+    const folder = createMistEscrowTransport('node-a', undefined, load)
+    const personal = createMistVaultTransport({
+      createNode: () => createVaultNode(load),
+      storageAdd: (name, bytes) => f.api.storage_add_pinned(name, bytes),
+      storageGet: (cid) => f.api.storage_get(cid),
+      events: { raw: 0, peerConnected: 5, peerDisconnected: 6 },
+    })
+    const received = { folder: [] as Uint8Array[], personal: [] as Uint8Array[] }
+    const transports = { folder, personal }
+    const remaining = first === 'folder' ? 'personal' : 'folder'
+    const beforeLeave = new Uint8Array([1]), afterLeave = new Uint8Array([2])
+    folder.onMessage(room, (_from, bytes) => received.folder.push(bytes))
+    personal.onMessage(room, (_from, bytes) => received.personal.push(bytes))
+
+    try {
+      await Promise.all([folder.join(room), personal.join(room)])
+      expect(f.joined).toEqual([room])
+      expect(f.registrations).toBe(1)
+      f.emit(0, 'provider', beforeLeave, room)
+      expect(received.folder).toEqual([beforeLeave])
+      expect(received.personal).toEqual([beforeLeave])
+
+      transports[first].leave(room)
+      expect(f.left).toEqual([])
+      f.emit(0, 'provider', afterLeave, room)
+      expect(received[first]).toEqual([beforeLeave])
+      expect(received[remaining]).toEqual([beforeLeave, afterLeave])
+
+      transports[remaining].leave(room)
+      expect(f.left).toEqual([room])
+    } finally {
+      folder.leave(room)
+      personal.leave(room)
+      unregister()
+    }
+  })
+
   it('shares callback and rooms without injecting escrow messages into folder sync', async () => {
     const f = fixture(),
       broker = mistRuntime(f.api),

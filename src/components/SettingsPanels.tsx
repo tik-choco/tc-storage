@@ -1,8 +1,14 @@
 import { Image, LogOut, Save, ShieldCheck, Sparkles, UserRound, X } from 'lucide-preact'
-import { useState } from 'preact/hooks'
+import { useLayoutEffect, useState } from 'preact/hooks'
 import type { AppSettings } from '../storage/localSettings.js'
 import type { JoinedRoom } from '../storage/joinedRooms.js'
 import { requestOnboarding } from '../storage/onboarding.js'
+import { resolveLocale } from '@tik-choco/mistvault'
+import { VaultPanel } from '@tik-choco/mistvault/preact'
+import '@tik-choco/mistvault/ui.css'
+import { vault } from '../vault/index.js'
+import { clearVaultLink, pendingVaultCode, subscribeVaultLinks } from '../vault/link.js'
+import { vaultText } from '../vault/i18n.js'
 
 export type ProfileAvatarImage = {
   busy: boolean
@@ -21,6 +27,13 @@ export function SettingsPanel(props: {
   onLeaveRoom: (roomId: string) => void
   onSave: () => void
 }) {
+  const locale = resolveLocale()
+  const [pending, setPending] = useState(pendingVaultCode)
+  useLayoutEffect(() => {
+    const unsubscribe = subscribeVaultLinks(setPending)
+    setPending(pendingVaultCode())
+    return unsubscribe
+  }, [])
   return (
     <section class="settings-panel">
       <div class="panel-title">
@@ -78,6 +91,11 @@ export function SettingsPanel(props: {
             ))}
           </div>
         )}
+      </div>
+      <div class="workspace-vault">
+        <VaultPanel controller={vault} locale={locale} appName="TC Storage" pendingCode={pending}
+          onPendingHandled={() => clearVaultLink(pending)} />
+        <p>{vaultText(locale).description}</p>
       </div>
     </section>
   )

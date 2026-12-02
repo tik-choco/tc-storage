@@ -20,9 +20,7 @@ import type { StorageSnapshot } from '../storage/domain'
 import { normalizeSnapshot, stampFilePatch, stampFolderPatch } from '../storage/crdt'
 import { FolderEscrowController } from '../app/folderEscrowController'
 import type { EscrowLocal } from '../storage/folderEscrow'
-import { EscrowClient } from './client'
-import { deriveAutoRoom, deriveEscrowKeys, encryptBlob, sha256, utf8 } from './crypto'
-import { buildHead } from './head'
+import { buildHead, deriveAutoRoom, deriveEscrowKeys, encryptBlob, EscrowClient, sha256, utf8 } from '@tik-choco/mistvault'
 import { EscrowTestServer } from './storageTestTransport'
 
 const time = '2026-10-12T00:00:00.000Z',
@@ -73,9 +71,9 @@ afterEach(() => {
   for (const c of clients.splice(0)) c.dispose()
   vi.useRealTimers()
 })
-async function session(server: EscrowTestServer) {
+async function session(server: EscrowTestServer, putTimeoutMs = 200) {
   const transport = server.transport('provider-a'),
-    client = new EscrowClient(transport, 'escrow-room', { getTimeoutMs: 100, putTimeoutMs: 200 })
+    client = new EscrowClient(transport, 'escrow-room', { getTimeoutMs: 100, putTimeoutMs })
   clients.push(client)
   await client.waitForProvider(200)
   return { client, transport, assertProvider: transport.assertProvider }
@@ -187,10 +185,7 @@ describe('folder checkpoint validation and projection', () => {
       await expect(validateCheckpoint(encodeCheckpoint(c), 'root', 'secret', 'app-room')).rejects.toThrow()
     },
   )
-  it('rejects nested independently shared roots and both manifest bounds', () => {
-    const s = snapshot()
-    s.folders.push({ ...folder(), id: 'nested', parentId: 'root' })
-    expect(() => projectFolder(s, 'root')).toThrow('Nested')
+  it('enforces both manifest bounds', () => {
     const c = checkpoint()
     c.snapshot.folders[0].name = 'x'.repeat(MANIFEST_BYTES)
     expect(() => encodeCheckpoint(c)).toThrow('16 MiB')
@@ -263,7 +258,7 @@ describe('immutable packs', () => {
   }, 20000)
   it('splits incompressible files larger than 32 MiB at exact pack boundaries', async () => {
     const server = new EscrowTestServer(),
-      tx = await session(server),
+      tx = await session(server, 5000),
       bytes = new Uint8Array(32 * 1024 * 1024 + 113)
     for (let i = 0; i < bytes.length; i += 65536)
       crypto.getRandomValues(bytes.subarray(i, Math.min(i + 65536, bytes.length)))
@@ -471,6 +466,33 @@ describe('folder controller durability', () => {
     await vi.waitUntil(() => c.view.status === 'ready', { timeout: 3000, interval: 5 })
     await c.flush()
     expect(c.view.status).toBe('saved')
+  })
+  it('keeps a live provider and rejoins to save offline edits after the last provider leaves', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const server = new EscrowTestServer()
+    const transport = server.transport.bind(server)
+    const discovery = transport()
+    const join = vi.spyOn(discovery, 'join')
+    const leave = vi.spyOn(discovery, 'leave')
+    vi.spyOn(server, 'transport').mockImplementation(provider => provider ? transport(provider) : discovery)
+    const owner = await controller(server)
+    await owner.c.flush()
+    server.arrive('provider-b')
+    server.depart('provider-b')
+    expect(owner.c.view.status).toBe('saved')
+    server.depart('provider-a')
+    expect(owner.c.view.status).toBe('searching')
+    owner.current.folders = [stampFolderPatch(owner.current.folders[0], { name: 'Offline edit' }, later, 'node-a')]
+    owner.c.observe()
+
+    // Membership recovery must work without a peer-arrival event on the old lease.
+    server.providers.add('provider-a')
+    await vi.advanceTimersByTimeAsync(10000)
+    await owner.c.flush()
+    expect(join).toHaveBeenCalledTimes(2)
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(owner.c.view.status).toBe('saved')
+    expect(owner.stored?.checkpoint?.snapshot.folders[0].name).toBe('Offline edit')
   })
   it('retains dirty state on lost manifest ACK and retries using the accepted parent', async () => {
     const server = new EscrowTestServer(),

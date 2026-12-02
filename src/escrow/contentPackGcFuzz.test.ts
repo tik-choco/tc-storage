@@ -8,9 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP, MAX_LIVE_PACKS, PACK_BYTES, folderInput, manifestSlots, validateCheckpoint } from '../folder/folderCheckpoint'
 import type { FolderCheckpoint } from '../folder/folderCheckpoint'
-import { deriveEscrowKeys } from './crypto'
+import { deriveEscrowKeys, sha256 } from '@tik-choco/mistvault'
 import { GcServer, controller, craftProtected, file, resetHarness, session, sources, time } from './contentPackGcHarness'
-import { sha256 } from './crypto'
 
 let now = 0
 beforeEach(() => {

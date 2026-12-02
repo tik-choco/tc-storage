@@ -15,8 +15,7 @@ import {
 import type { FolderCheckpoint, PackEntry } from '../folder/folderCheckpoint'
 import type { FileRecord } from '../storage/domain'
 import { stampFilePatch } from '../storage/crdt'
-import { sha256, utf8 } from './crypto'
-import { headHash } from './head'
+import { headHash, sha256, utf8 } from '@tik-choco/mistvault'
 import { GcServer, controller, empty, file, manifest, resetHarness, session, sources, time } from './contentPackGcHarness'
 
 beforeEach(() => resetHarness())

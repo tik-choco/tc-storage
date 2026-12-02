@@ -1,9 +1,6 @@
 import type { StorageEscrowTransport } from './mistTransport'
-import { encodeEscrowMessage, parseEscrowMessage } from './protocol'
-import type { EscrowMessage } from './protocol'
-import { headHash } from './head'
-import type { EscrowHead } from './head'
-import { sha256 } from './crypto'
+import { encodeEscrowMessage, headHash, parseEscrowMessage, sha256 } from '@tik-choco/mistvault'
+import type { EscrowHead, EscrowMessage } from '@tik-choco/mistvault'
 
 /** In-memory mistl protocol double; durable data is scoped to each provider. */
 export class EscrowTestServer {

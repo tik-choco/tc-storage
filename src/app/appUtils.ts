@@ -114,9 +114,18 @@ export function activeAncestorFolderId(snapshot: StorageSnapshot, folderId: stri
   return null
 }
 
-export function folderKeyUpdatesForBundle(bundle: FolderBundle, passphrase: string): Record<string, string> {
-  const folders = bundle.folders?.length ? bundle.folders : [bundle.folder]
-  return Object.fromEntries(folders.map((folder) => [folder.id, passphrase]))
+export function folderKeyUpdatesForBundle(
+  bundle: FolderBundle,
+  passphrase: string,
+  current: Record<string, string> = {},
+  localFolders: readonly FolderRecord[] = [],
+): Record<string, string> {
+  const localShareIds = new Set(localFolders.filter((folder) => folder.shareEnabled && !folder.deletedAt).map((folder) => folder.id))
+  const updates = (bundle.folders ?? []).filter((folder) =>
+    folder.id !== bundle.folder.id &&
+    !(Object.hasOwn(current, folder.id) && current[folder.id] && (folder.shareEnabled || localShareIds.has(folder.id))),
+  ).map((folder) => [folder.id, passphrase])
+  return { ...Object.fromEntries(updates), [bundle.folder.id]: passphrase }
 }
 
 export function withoutRecordKey<T>(record: Record<string, T>, key: string): Record<string, T> {

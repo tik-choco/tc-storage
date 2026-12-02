@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { useMistShare } from '../p2p/p2p'
 import { FolderEscrowController } from '../app/folderEscrowController'
 import { createMistEscrowTransport } from '../escrow/mistTransport'
-import { encodeEscrowMessage, parseEscrowMessage } from '../escrow/protocol'
+import { encodeEscrowMessage, parseEscrowMessage } from '@tik-choco/mistvault'
 import { makeFolder } from '../storage/domain'
 import type { MistModule, NetworkState } from '../p2p/p2pTypes'
 

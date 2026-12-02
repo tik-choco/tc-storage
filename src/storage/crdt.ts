@@ -1,6 +1,8 @@
 import { stripFileContent } from './domain.js'
 import type { ActivityEntry, FileRecord, FolderRecord, StorageSnapshot, VersionStamp } from './domain.js'
 
+export const compareStrings = new Intl.Collator('en').compare
+
 const baselineTimestamp = '1970-01-01T00:00:00.000Z'
 const folderFields = [
   'name',
@@ -90,7 +92,7 @@ export function mergeFolders(local: FolderRecord[], remote: FolderRecord[], repa
     const existing = map.get(folder.id)
     map.set(folder.id, existing ? mergeFolder(existing, folder) : normalizeFolderVersions(folder))
   }
-  return (repairHierarchy ? repairFolderHierarchy([...map.values()]) : [...map.values()]).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  return (repairHierarchy ? repairFolderHierarchy([...map.values()]) : [...map.values()]).sort((a, b) => compareStrings(a.name, b.name) || compareStrings(a.id, b.id))
 }
 
 export function mergeFiles(local: FileRecord[], remote: FileRecord[]): FileRecord[] {
@@ -99,7 +101,7 @@ export function mergeFiles(local: FileRecord[], remote: FileRecord[]): FileRecor
     const existing = map.get(file.id)
     map.set(file.id, existing ? mergeFile(existing, file) : normalizeFileVersions(file))
   }
-  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  return [...map.values()].sort((a, b) => compareStrings(a.name, b.name) || compareStrings(a.id, b.id))
 }
 
 export function normalizeFolderVersions(folder: FolderRecord, fallbackNodeId = 'local'): FolderRecord {
@@ -131,9 +133,16 @@ export function normalizeFileVersions(file: FileRecord, fallbackNodeId = 'local'
 }
 
 export function compareStamp(a: VersionStamp, b: VersionStamp): number {
-  const time = a.updatedAt.localeCompare(b.updatedAt)
+  const time = compareStrings(a.updatedAt, b.updatedAt)
   if (time !== 0) return time
-  return a.nodeId.localeCompare(b.nodeId)
+  return compareStrings(a.nodeId, b.nodeId)
+}
+
+// A folder checkpoint's shared root keeps the receiving workspace's parent register.
+export function withLocalFolderPlacement(incoming: FolderRecord, local: FolderRecord): FolderRecord {
+  return { ...incoming, parentId: local.parentId, fieldVersions: {
+    ...incoming.fieldVersions, ...(local.fieldVersions?.parentId && { parentId: local.fieldVersions.parentId }),
+  } }
 }
 
 function mergeFolder(local: FolderRecord, remote: FolderRecord): FolderRecord {
@@ -186,7 +195,7 @@ function repairFolderHierarchy(folders: FolderRecord[]): FolderRecord[] {
   const repaired = new Map(folders.map((folder) => [folder.id, folder]))
   const detached = new Set<string>()
 
-  for (const folder of folders.toSorted((a, b) => a.id.localeCompare(b.id))) {
+  for (const folder of folders.toSorted((a, b) => compareStrings(a.id, b.id))) {
     const seen = new Map<string, number>()
     const path: string[] = []
     let currentId: string | undefined = folder.id
@@ -234,13 +243,13 @@ function assignMergedField(record: FolderRecord | FileRecord, field: string, val
 }
 
 function compareActivityForDisplay(a: ActivityEntry, b: ActivityEntry): number {
-  return b.at.localeCompare(a.at) || a.id.localeCompare(b.id)
+  return compareStrings(b.at, a.at) || compareStrings(a.id, b.id)
 }
 
 function compareActivityEntry(a: ActivityEntry, b: ActivityEntry): number {
-  const time = a.at.localeCompare(b.at)
+  const time = compareStrings(a.at, b.at)
   if (time !== 0) return time
-  return activityEntryKey(a).localeCompare(activityEntryKey(b))
+  return compareStrings(activityEntryKey(a), activityEntryKey(b))
 }
 
 function activityEntryKey(entry: ActivityEntry): string {
@@ -278,7 +287,7 @@ function mergeScopeTombstones(left: NonNullable<StorageSnapshot['scopeTombstones
     for (const f of scope.folders) folders.set(f.id, folders.has(f.id) ? mergeFolder(folders.get(f.id)!, f) : f)
     scopes.set(scope.scopeId, { scopeId: scope.scopeId, folders: [...folders.values()], files: mergeFiles(previous?.files ?? [], scope.files) })
   }
-  return [...scopes.values()].sort((a, b) => a.scopeId.localeCompare(b.scopeId))
+  return [...scopes.values()].sort((a, b) => compareStrings(a.scopeId, b.scopeId))
 }
 
 // Source-share deletions must not erase a later placement in another share.

@@ -35,6 +35,6 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
-function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
+export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   return `data:${mimeType};base64,${bytesToBase64(bytes)}`
 }

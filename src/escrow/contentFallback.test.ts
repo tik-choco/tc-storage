@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createFileContentActions } from '../app/appFileContentActions'
 import { makeFileFromDataUrl, makeFolder } from '../storage/domain'
 import type { StorageSnapshot } from '../storage/domain'
-import { sha256, utf8 } from './crypto'
+import { sha256, utf8 } from '@tik-choco/mistvault'
 import { bytesToBase64 } from '../crypto/cryptoEncoding'
 
 async function fixture() {

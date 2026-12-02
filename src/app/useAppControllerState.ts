@@ -14,6 +14,7 @@ import { loadImportKeys, loadPendingShares } from '../share/pendingShares.js'
 import { loadJoinedRooms, type JoinedRoom } from '../storage/joinedRooms.js'
 import { shouldShowOnboarding } from '../storage/onboarding.js'
 import { loadThemePreference, type ThemePreference } from '../storage/theme.js'
+import { pendingVaultCode } from '../vault/link.js'
 
 export function useAppControllerState() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings())
@@ -32,11 +33,11 @@ export function useAppControllerState() {
   const [pendingShares, setPendingShares] = useState<PendingShare[]>(() => loadPendingShares())
   const [shareImportProgress, setShareImportProgress] = useState<Record<string, ShareImportProgress>>({})
   const [joinedRooms, setJoinedRooms] = useState<JoinedRoom[]>(() => loadJoinedRooms())
-  const [onboardingOpen, setOnboardingOpen] = useState(() => shouldShowOnboarding())
+  const [onboardingOpen, setOnboardingOpen] = useState(() => !pendingVaultCode() && shouldShowOnboarding())
   const [folderAccessModes, setFolderAccessModes] = useState(() => loadFolderAccessModes())
   const [folderAccessRequests, setFolderAccessRequests] = useState<FolderAccessRequest[]>([])
   const [fileContentCache, setFileContentCache] = useState<Record<string, string>>({})
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(() => !!pendingVaultCode())
   const [profileOpen, setProfileOpen] = useState(false)
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => loadThemePreference())
   const [folderPanelOpen, setFolderPanelOpen] = useState(false)

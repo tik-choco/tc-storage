@@ -138,6 +138,7 @@ function renderFolderPanel(c: AppController) {
           syncPeers={c.folderPanelPeers}
           escrowView={c.folderEscrowView}
           escrowAppRoomIds={c.escrowAppRoomIds}
+          onOpenSettings={() => c.openSettings()}
           onEscrowChange={(setting) => { if (c.folderPanelFolder) c.configureFolderEscrow(c.folderPanelFolder.id, setting) }}
           onAccessModeChange={(mode) => {
             const folderId = c.folderPanelFolder?.id

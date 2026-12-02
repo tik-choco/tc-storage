@@ -51,6 +51,11 @@ export function get_all_nodes(): string;
 
 export function get_all_nodes_in_room(room_id: string): string;
 
+/**
+ * Returns JSON describing the exact MistLib build loaded by the browser.
+ */
+export function get_build_info(): string;
+
 export function get_config(): string;
 
 export function get_local_track(track_id: string): MediaStreamTrack | undefined;
@@ -60,6 +65,11 @@ export function get_neighbors(): string;
 export function get_neighbors_in_room(room_id: string): string;
 
 export function get_stats(): string;
+
+/**
+ * Returns the MistLib package version embedded in this WASM binary.
+ */
+export function get_version(): string;
 
 export function init(id: string, url: string): void;
 
@@ -74,6 +84,8 @@ export function join_room_async(room_id: string): Promise<any>;
 export function leave_room(): void;
 
 export function leave_room_id(room_id: string): void;
+
+export function leave_room_id_async(room_id: string): Promise<any>;
 
 export function publish_local_track(track_id: string): void;
 
@@ -152,17 +164,20 @@ export interface InitOutput {
     readonly storage_unpin: (a: number, b: number) => any;
     readonly get_all_nodes: () => [number, number];
     readonly get_all_nodes_in_room: (a: number, b: number) => [number, number, number, number];
+    readonly get_build_info: () => [number, number];
     readonly get_config: () => [number, number];
     readonly get_local_track: (a: number, b: number) => [number, number, number];
     readonly get_neighbors: () => [number, number];
     readonly get_neighbors_in_room: (a: number, b: number) => [number, number, number, number];
     readonly get_stats: () => [number, number];
+    readonly get_version: () => [number, number];
     readonly init: (a: number, b: number, c: number, d: number) => void;
     readonly init_with_config: (a: number, b: number, c: number, d: number) => number;
     readonly is_room_joined: (a: number, b: number) => number;
     readonly join_room: (a: number, b: number) => void;
     readonly join_room_async: (a: number, b: number) => any;
     readonly leave_room_id: (a: number, b: number) => [number, number];
+    readonly leave_room_id_async: (a: number, b: number) => any;
     readonly publish_local_track: (a: number, b: number) => [number, number];
     readonly register_event_callback: (a: any) => void;
     readonly register_local_track: (a: number, b: number, c: any) => [number, number];
@@ -179,16 +194,16 @@ export interface InitOutput {
     readonly storage_kv_delete: (a: number, b: number) => any;
     readonly storage_kv_get: (a: number, b: number) => any;
     readonly storage_kv_set: (a: number, b: number, c: any) => any;
-    readonly wasm_bindgen__closure__destroy__h0a12c93303875fcf: (a: number, b: number) => void;
+    readonly wasm_bindgen__closure__destroy__h0eda92bfa8e206e8: (a: number, b: number) => void;
     readonly wasm_bindgen__closure__destroy__hf1eac46c7b14bbfe: (a: number, b: number) => void;
     readonly wasm_bindgen__closure__destroy__hd9b9648ddf6074bf: (a: number, b: number) => void;
     readonly wasm_bindgen__convert__closures_____invoke__hd6780872556661f6: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen__convert__closures_____invoke__h592d43f707b8155b: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h4ef299e1a41eb975: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h4ef299e1a41eb975_1: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h4ef299e1a41eb975_2: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h4ef299e1a41eb975_3: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen__convert__closures_____invoke__h4ef299e1a41eb975_4: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h041ced27dd499da9: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h041ced27dd499da9_1: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h041ced27dd499da9_2: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h041ced27dd499da9_3: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen__convert__closures_____invoke__h041ced27dd499da9_4: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen__convert__closures_____invoke__h56de3da8990075a8: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

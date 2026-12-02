@@ -1,11 +1,19 @@
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
 import { stripFileContent } from '../storage/domain.js'
-import { mergeSnapshots, normalizeFolderVersions, normalizeFileVersions } from '../storage/crdt.js'
+import { compareStrings, mergeSnapshots, normalizeFolderVersions, normalizeFileVersions, withLocalFolderPlacement } from '../storage/crdt.js'
 import { foldersForSync, folderFilesForSync } from './folderSync.js'
 import { descendantFolderIds } from '../app/appHelpers.js'
-import { isRecord, parseHead, safeInt, stableStringify, HASH_RE, verifyHead } from '../escrow/head'
-import type { EscrowHead } from '../escrow/head'
-import { deriveEscrowKeys, utf8 } from '../escrow/crypto'
+import {
+  deriveEscrowKeys,
+  HASH_RE,
+  isRecord,
+  parseHead,
+  safeInt,
+  stableStringify,
+  utf8,
+  verifyHead,
+} from '@tik-choco/mistvault'
+import type { EscrowHead } from '@tik-choco/mistvault'
 
 export const APP = 'tc-storage'
 export const PACK_APP = 'tc-storage/content-pack/1'
@@ -37,6 +45,8 @@ export interface PackEntry {
   head: EscrowHead
   /** Random per upload; absent = legacy slot derived from the digest alone. */
   nonce?: string
+  /** Providers that accepted or subsequently served this immutable slot. */
+  holders?: string[]
 }
 /** A file whose content was left out of the packs; its metadata is still in the snapshot. */
 export interface ContentOmission {
@@ -54,6 +64,10 @@ export interface RetiredPack {
   seq?: number
   head: EscrowHead
   nonce?: string
+  /** Retired copies, or the providers still to confirm a committed deletion. */
+  holders?: string[]
+  /** Single delete target recorded by earlier writers. */
+  deleteProvider?: string
 }
 /** Recorded durably BEFORE a pack PUT: the slot may exist without any manifest ever listing it. */
 export interface PendingUpload {
@@ -61,6 +75,7 @@ export interface PendingUpload {
   length: number
   nonce: string
   at: number
+  provider?: string
   /** Manifest sequence at which no head was visible for this slot yet (expiry counts manifests, not clocks). */
   absentSeq?: number
 }
@@ -78,12 +93,14 @@ export function sanitizePendingUploads(value: unknown): PendingUpload[] {
     if (
       isRecord(u) && typeof u.digest === 'string' && HASH_RE.test(u.digest) && safeInt(u.length, 1, PACK_BYTES) &&
       typeof u.nonce === 'string' && NONCE_RE.test(u.nonce) && safeInt(u.at, 0) && !seen.has(u.nonce) &&
-      (u.absentSeq === undefined || safeInt(u.absentSeq, 1))
+      (u.absentSeq === undefined || safeInt(u.absentSeq, 1)) &&
+      (u.provider === undefined || text(u.provider, 256))
     ) {
       seen.add(u.nonce)
       result.push({
         digest: u.digest, length: u.length, nonce: u.nonce, at: u.at,
         ...(u.absentSeq !== undefined && { absentSeq: u.absentSeq }),
+        ...(u.provider !== undefined && { provider: u.provider }),
       })
     }
   }
@@ -113,6 +130,19 @@ export function newPackNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 export const packSlot = (pack: { head: EscrowHead }) => pack.head?.slot
+export async function validatePendingPacks(value: unknown, root: string, key: string): Promise<PackEntry[]> {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new Error('Invalid stored escrow descriptors')
+  const packs = new Map<string, PackEntry>()
+  for (const pack of value) {
+    if (!validPackEntry(pack)) throw new Error('Invalid stored escrow descriptors')
+    await validatePackDescriptor(pack.digest, pack.head, root, key, pack.length, pack.nonce)
+    if (packs.has(packSlot(pack))) throw new Error('Invalid stored escrow descriptors')
+    packs.set(packSlot(pack), pack)
+  }
+  return [...packs.values()]
+}
+
 /** Distinct slots a manifest keeps alive on the provider, excluding the manifest slot itself. */
 export function manifestSlots(c: Pick<FolderCheckpoint, 'packs' | 'retained' | 'retired' | 'deleting'>): Set<string> {
   return new Set([...c.packs, ...(c.retained ?? []), ...(c.retired ?? []), ...(c.deleting ?? [])].map(packSlot))
@@ -138,7 +168,8 @@ function stripCheckpointFile(file: FileRecord): FileRecord {
 export function projectFolder(snapshot: StorageSnapshot, rootId: string): StorageSnapshot {
   const folders = foldersForSync(snapshot, rootId)
     .map((f) => {
-      if (f.id !== rootId && f.shareEnabled && !f.deletedAt) throw new Error('Nested shared roots are unsupported')
+      // A concurrent move can nest shared folders. The outer checkpoint covers the
+      // entire subtree, preserving the inner folder's sharing register and stamp.
       const normalized = normalizeFolderVersions(f, snapshot.originNode || 'local')
       const record = { ...normalized, fieldVersions: { ...normalized.fieldVersions } }
       for (const field of publication) {
@@ -154,7 +185,7 @@ export function projectFolder(snapshot: StorageSnapshot, rootId: string): Storag
           .at(-1) ?? record.updatedAt
       return record
     })
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => compareStrings(a.id, b.id))
   if (!folders.some((f) => f.id === rootId)) throw new Error('Missing shared root')
   return {
     clock: snapshot.clock,
@@ -162,7 +193,7 @@ export function projectFolder(snapshot: StorageSnapshot, rootId: string): Storag
     folders,
     files: folderFilesForSync(snapshot, rootId)
       .map((f) => stripCheckpointFile(normalizeFileVersions(f, snapshot.originNode || 'local')))
-      .sort((a, b) => a.id.localeCompare(b.id)),
+      .sort((a, b) => compareStrings(a.id, b.id)),
     activity: [],
   }
 }
@@ -188,38 +219,13 @@ export function mergeFolderCheckpoint(local: StorageSnapshot, checkpoint: Folder
   const remote = {
     ...checkpoint.snapshot,
     files,
-    folders: folders.map((f) =>
-      root && f.id === root.id
-        ? {
-            ...f,
-            parentId: root.parentId,
-            fieldVersions: {
-              ...f.fieldVersions,
-              ...(root.fieldVersions?.parentId && { parentId: root.fieldVersions.parentId }),
-            },
-          }
-        : f,
-    ),
+    folders: folders.map(f => root && f.id === root.id ? withLocalFolderPlacement(f, root) : f),
   }
   const merged = mergeSnapshots(local, remote)
   merged.files = merged.files.map((file) => {
     const before = local.files.find((f) => f.id === file.id)
     return before && (before.checksum !== file.checksum || before.size !== file.size) ? stripCheckpointFile(file) : file
   })
-  // Placement is local even when its parent stamp is older than the exported one.
-  if (root)
-    merged.folders = merged.folders.map((f) =>
-      f.id === root.id
-        ? {
-            ...f,
-            parentId: root.parentId,
-            fieldVersions: {
-              ...f.fieldVersions,
-              ...(root.fieldVersions?.parentId && { parentId: root.fieldVersions.parentId }),
-            },
-          }
-        : f,
-    )
   return merged
 }
 const folderFields = [
@@ -359,7 +365,6 @@ export async function validateCheckpoint(
   }
   if (folders.get(root)?.parentId !== null) throw new Error('Invalid checkpoint root')
   for (const f of folders.values()) {
-    if (f.id !== root && f.shareEnabled && !f.deletedAt) throw new Error('Nested shared roots are unsupported')
     const seen = new Set<string>()
     let current: FolderRecord | undefined = f
     while (current && current.id !== root) {
@@ -378,16 +383,7 @@ export async function validateCheckpoint(
   }
   const packs = new Map<string, PackEntry>()
   for (const p of c.packs) {
-    if (
-      !isRecord(p) ||
-      !hasKeys(p, ['digest', 'head', 'length'], ['nonce']) ||
-      typeof p.digest !== 'string' ||
-      !HASH_RE.test(p.digest) ||
-      !safeInt(p.length, 1, PACK_BYTES) ||
-      !validNonce(p.nonce) ||
-      packs.has(p.digest)
-    )
-      throw new Error('Invalid checkpoint pack')
+    if (!validPackEntry(p) || packs.has(p.digest)) throw new Error('Invalid checkpoint pack')
     const keys = await deriveEscrowKeys(PACK_APP, packInput(root, key, p.digest, p.nonce))
     const head = parseHead(p.head, { slot: keys.slot, writer: keys.writer, maxBlob: PACK_BYTES + 28 })
     if (
@@ -407,8 +403,10 @@ export async function validateCheckpoint(
   const lists = new Set<string>()
   for (const [name, list] of [['retired', c.retired], ['deleting', c.deleting]] as const) {
     for (const p of list ?? []) {
-      if (!hasKeys(p, ['digest', 'head', 'since'], ['nonce', 'seq']) ||
+      if (!hasKeys(p, ['digest', 'head', 'since'], name === 'deleting' ? ['nonce', 'seq', 'holders', 'deleteProvider'] : ['nonce', 'seq', 'holders']) ||
+          !validHolders(p.holders) ||
           typeof p.digest !== 'string' || !HASH_RE.test(p.digest) || !safeInt(p.since, 0) ||
+          (p.deleteProvider !== undefined && !text(p.deleteProvider, 256)) ||
           (p.seq !== undefined && !safeInt(p.seq, 1)) || !validNonce(p.nonce))
         throw new Error('Invalid ' + name + ' pack')
       await validatePackDescriptor(p.digest, p.head, root, key, undefined, p.nonce)
@@ -419,10 +417,7 @@ export async function validateCheckpoint(
   }
   const retained = new Set<string>()
   for (const p of c.retained ?? []) {
-    if (!hasKeys(p, ['digest', 'head', 'length'], ['nonce']) ||
-        typeof p.digest !== 'string' || !HASH_RE.test(p.digest) || !safeInt(p.length, 1, PACK_BYTES) ||
-        !validNonce(p.nonce))
-      throw new Error('Invalid retained pack')
+    if (!validPackEntry(p)) throw new Error('Invalid retained pack')
     await validatePackDescriptor(p.digest, p.head, root, key, p.length, p.nonce)
     if (retained.has(p.head.slot) || lists.has(p.head.slot)) throw new Error('Invalid retained pack')
     retained.add(p.head.slot)
@@ -477,6 +472,14 @@ export async function validateCheckpoint(
 }
 
 const validNonce = (v: unknown) => v === undefined || (typeof v === 'string' && NONCE_RE.test(v))
+const validHolders = (value: unknown) => value === undefined || (
+  Array.isArray(value) && value.length > 0 && value.every(id => text(id, 256)) && new Set(value).size === value.length
+)
+function validPackEntry(value: unknown): value is PackEntry {
+  return isRecord(value) && hasKeys(value, ['digest', 'head', 'length'], ['nonce', 'holders']) &&
+    typeof value.digest === 'string' && HASH_RE.test(value.digest) && safeInt(value.length, 1, PACK_BYTES) &&
+    validNonce(value.nonce) && validHolders(value.holders)
+}
 function hasKeys(value: unknown, required: string[], optional: string[]): value is Record<string, unknown> {
   if (!isRecord(value)) return false
   const keys = Object.keys(value)

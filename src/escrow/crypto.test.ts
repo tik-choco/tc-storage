@@ -1,6 +1,27 @@
 import { describe, expect, it, vi } from 'vitest'
-import { base64url, blobAAD, decryptBlob, deriveAutoRoom, deriveEscrowKeys, encryptBlob, fromHex, gunzip, gzip, hex, sha256, utf8 } from './crypto'
-import { buildHead, headHash, parseHead, signHead, signingPayload, stableStringify, verifyHead } from './head'
+import {
+  base64url,
+  blobAAD,
+  buildHead,
+  decryptBlob,
+  deleteSigningPayload,
+  deriveAutoRoom,
+  deriveEscrowKeys,
+  encryptBlob,
+  fromHex,
+  gunzip,
+  gzip,
+  headHash,
+  hex,
+  parseHead,
+  sha256,
+  signDelete,
+  signHead,
+  signingPayload,
+  stableStringify,
+  utf8,
+  verifyHead,
+} from '@tik-choco/mistvault'
 import { vector, deleteVector } from './vectors.fixture'
 
 describe('escrow vectors and cryptography', () => {
@@ -116,7 +137,6 @@ describe('escrow vectors and cryptography', () => {
 })
 
  it('signs the byte-exact delete vector and rejects an untrusted current head', async () => {
-  const { signDelete, deleteSigningPayload } = await import('./head')
   const keys = await deriveEscrowKeys(vector.input.app, vector.input.roomId)
   expect(await signDelete({ ...vector.head_signed }, keys)).toEqual({
     slot: deleteVector.request.slot, seq: deleteVector.request.seq, head: deleteVector.request.head, sig: deleteVector.request.sig,

@@ -1,6 +1,6 @@
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
-import { stampFilePatch, mergeFolders, mergeFiles, normalizeFolderVersions, normalizeFileVersions } from '../storage/crdt.js'
-import { canApplyFileCid, compareFilesForDisplay } from '../storage/domain.js'
+import { compareStrings, stampFilePatch, mergeFolders, mergeFiles, normalizeFolderVersions, normalizeFileVersions } from '../storage/crdt.js'
+import { canApplyFileCid, compareSortOrder } from '../storage/domain.js'
 
 export function foldersForSync(snapshot: StorageSnapshot, folderId: string): FolderRecord[] {
   const ids = descendantFolderIds(snapshot.folders, folderId)
@@ -11,7 +11,7 @@ export function foldersForSync(snapshot: StorageSnapshot, folderId: string): Fol
     .map((f) => normalizeFolderVersions(f, snapshot.originNode))
   // A scope projection keeps former parent placement, including parents outside the projection.
   return mergeFolders(current, exits, false)
-    .sort((a, b) => folderSortKey(a).localeCompare(folderSortKey(b)) || a.id.localeCompare(b.id))
+    .sort((a, b) => compareStrings(folderSortKey(a), folderSortKey(b)) || compareStrings(a.id, b.id))
 }
 
 export function folderFilesForSync(snapshot: StorageSnapshot, folderId: string): FileRecord[] {
@@ -24,7 +24,8 @@ export function folderFilesForSync(snapshot: StorageSnapshot, folderId: string):
     return !record || !returnedToScope(snapshot, ids, record.folderId, f.deletedAt, record.fieldVersions?.folderId?.updatedAt)
   }).map((f) => normalizeFileVersions(f, snapshot.originNode))
   return mergeFiles(current, exits)
-    .sort((a, b) => a.folderId.localeCompare(b.folderId) || compareFilesForDisplay(a, b))
+    .sort((a, b) => compareStrings(a.folderId, b.folderId) || compareSortOrder(a, b) ||
+      compareStrings(a.name, b.name) || compareStrings(a.id, b.id))
 }
 
 export function sharedFolderSignature(snapshot: StorageSnapshot, folderId: string): string {

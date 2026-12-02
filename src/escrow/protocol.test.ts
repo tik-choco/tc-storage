@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { utf8 } from './crypto'
-import { encodeEscrowMessage, ERROR_CODES, MAX_MESSAGE_BYTES, parseEscrowMessage } from './protocol'
-import type { EscrowMessage } from './protocol'
+import { encodeEscrowMessage, ERROR_CODES, MAX_MESSAGE_BYTES, parseEscrowMessage, utf8 } from '@tik-choco/mistvault'
+import type { EscrowMessage } from '@tik-choco/mistvault'
 import { vector, deleteVector } from './vectors.fixture'
 const slot = vector.slot
 const head = { ...vector.head_signed }

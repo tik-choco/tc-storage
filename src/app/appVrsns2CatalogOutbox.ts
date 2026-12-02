@@ -50,6 +50,7 @@
 import type { MutableRef } from './appControllerTypes.js'
 import { sha256Hex } from '../crypto/crypto.js'
 import { bytesToBase64 } from '../crypto/cryptoEncoding.js'
+import { compareStrings } from '../storage/crdt.js'
 import { fileContentIdentity, filesInFolder, type FileRecord, type StorageSnapshot } from '../storage/domain.js'
 import type { AppSettings } from '../storage/localSettings.js'
 import { assertMistStorageAvailable, ensureMistRuntimeInitialized, loadMistModule } from '../storage/mistStorage.js'
@@ -171,7 +172,7 @@ function importedFileIds(): Set<string> {
 export function selectOutboxCandidates(files: FileRecord[], excludedFileIds: ReadonlySet<string>): FileRecord[] {
   return files
     .filter((file) => !excludedFileIds.has(file.id) && file.size <= maxItemBytes)
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .toSorted((a, b) => compareStrings(b.updatedAt, a.updatedAt) || compareStrings(a.id, b.id))
     .slice(0, maxOutboxItems)
 }
 

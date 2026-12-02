@@ -48,20 +48,8 @@ export function useFolderEscrow(options: Options) {
     >()
     for (const folder of options.snapshot.folders) {
       if (!folder.shareEnabled) continue
-      let parent = folder.parentId
-      const seen = new Set<string>()
-      let nested = false
-      while (parent && !seen.has(parent)) {
-        seen.add(parent)
-        const f = options.snapshot.folders.find((p) => p.id === parent)
-        if (f?.shareEnabled) {
-          nested = true
-          break
-        }
-        parent = f?.parentId ?? null
-      }
-      if (!nested)
-        roots.set(folder.id, { id: folder.id, room: folder.sharedRoomId || options.roomIds[0], setting: folder.escrow })
+      // A nested share keeps its own key, room and backup setting after a move.
+      roots.set(folder.id, { id: folder.id, room: folder.sharedRoomId || options.roomIds[0], setting: folder.escrow })
     }
     // Approved members can restore metadata without waiting for a browser's folder CID.
     for (const share of options.pendingShares)

@@ -1,9 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { FolderEscrowController } from '../app/folderEscrowController'
-import { EscrowClient } from './client'
+import { buildHead, deriveEscrowKeys, encryptBlob, EscrowClient, headHash, sha256 } from '@tik-choco/mistvault'
 import { EscrowTestServer } from './storageTestTransport'
-import { deriveEscrowKeys, encryptBlob, sha256 } from './crypto'
-import { buildHead, headHash } from './head'
 import {
   APP,
   CHECKPOINT_SCHEMA,

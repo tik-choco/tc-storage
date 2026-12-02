@@ -15,13 +15,19 @@ import {
 import type { FolderCheckpoint } from '../folder/folderCheckpoint'
 import { makeFileFromDataUrl, makeFolder } from '../storage/domain'
 import type { FileRecord, StorageSnapshot } from '../storage/domain'
-import { stampFilePatch, stampFolderPatch } from '../storage/crdt'
+import { compareStrings, stampFilePatch, stampFolderPatch } from '../storage/crdt'
 import type { EscrowLocal } from '../storage/folderEscrow'
-import { EscrowClient } from './client'
-import { deriveEscrowKeys, sha256, utf8 } from './crypto'
-import { buildHead, headHash } from './head'
-import type { EscrowHead } from './head'
-import { encodeEscrowMessage, parseEscrowMessage } from './protocol'
+import {
+  buildHead,
+  deriveEscrowKeys,
+  encodeEscrowMessage,
+  EscrowClient,
+  headHash,
+  parseEscrowMessage,
+  sha256,
+  utf8,
+} from '@tik-choco/mistvault'
+import type { EscrowHead } from '@tik-choco/mistvault'
 import { EscrowTestServer } from './storageTestTransport'
 
 export const time = '2026-10-12T00:00:00.000Z'
@@ -202,7 +208,7 @@ export async function craftProtected(server: GcServer, count: number) {
     contents.push({ fileId: f.id, checksum: f.checksum, size: f.size, segments: [{ packDigest: f.checksum, offset: 0, length: f.size }] })
     packs.push({ digest: f.checksum, length: bytes.length, head, nonce })
   }
-  packs.sort((a, b) => a.digest.localeCompare(b.digest))
+  packs.sort((a, b) => compareStrings(a.digest, b.digest))
   const published = { ...manifest(s), contents, packs, retained: [], retired: [], deleting: [] }
   const ack = await tx.client.saveCheckpoint(APP, folderInput('root', 'secret'), encodeCheckpoint(published), {
     schema: CHECKPOINT_SCHEMA, parent: null, seq: 10,

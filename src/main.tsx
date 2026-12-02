@@ -5,7 +5,10 @@ import './styles.css'
 import { writeAppManifest } from './storage/appManifest.js'
 import { BUS_VERSION } from './storage/sharedBus.js'
 import { applyThemePreference, loadThemePreference } from './storage/theme.js'
+import { watchVaultLinks } from './vault/link.js'
 
+const stopWatchingVaultLinks = watchVaultLinks()
+import.meta.hot?.dispose(stopWatchingVaultLinks)
 applyThemePreference(loadThemePreference())
 render(<App />, document.getElementById('app')!)
 registerServiceWorker()

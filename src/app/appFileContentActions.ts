@@ -7,19 +7,20 @@ import { describeError } from '../util/errors.js'
 import { downloadBlob, downloadFile } from '../storage/fileIO.js'
 import { compareZipFiles, makeFolderZipLayout, safeDownloadName, zipFilePath } from '../folder/folderZip.js'
 import { folderKeyHash } from '../crypto/folderKeyProof.js'
-import { loadEncryptedFileFromMist, loadEncryptedFolderFromMist, saveEncryptedFileToMist } from '../storage/mistStorage.js'
+import { loadEncryptedFileFromMist, loadEncryptedFolderFromMist, loadMistModule, saveEncryptedFileToMist } from '../storage/mistStorage.js'
 import { nearestSharedAncestorFolder, shortLogValue, syncLog, syncWarn } from './appUtils.js'
 import type { AppSettings } from '../storage/localSettings.js'
 import type { ShareEnvelope } from '../p2p/p2p.js'
 import { createZipBlob, dataUrlToBytes } from '../util/zip.js'
 import { sha256Hex } from '../crypto/crypto.js'
+import { fileBeforeVaultMove, restoredFileCid } from '../vault/localContent.js'
 
 type DownloadTarget = Pick<FileRecord, 'id' | 'name'>
 type FileContentCandidate = { cid: string; passphrase: string; source: string }
 type LoadEncryptedFile = typeof loadEncryptedFileFromMist
 type LoadEncryptedFolder = typeof loadEncryptedFolderFromMist
 type SaveEncryptedFile = typeof saveEncryptedFileToMist
-type StoredFileProof = { cid: string; signature: string }
+type StoredFileProof = { cid: string; signature: string; pinned?: boolean }
 
 const failedContentRetryMs = 30_000
 // Was 1 (fully serial): with each file's storage_get+decrypt taking real time,
@@ -73,12 +74,17 @@ export function createFileContentActions(options: FileContentOptions): FileConte
   async function ensureFolderFilesStored(folder: FolderRecord, filesForSave: FileRecord[], passphrase: string): Promise<FileRecord[]> {
     const storedFiles: FileRecord[] = []
     for (const file of filesForSave) {
-      const previouslyStoredFile = file.deletedAt ? undefined : fileStoredForFolder(file, folder, passphrase)
-      if (previouslyStoredFile) {
-        storedFiles.push(previouslyStoredFile)
+      if (file.deletedAt) {
+        storedFiles.push(file)
         continue
       }
-      if (file.deletedAt || isFileStoredForFolder(file, folder, passphrase)) {
+      const localContent = hasLocalFileContent(file)
+      const proof = fileStoredForFolder(file, folder, passphrase)
+      if (proof && (proof.pinned || !localContent || await canReadStoredFile(file, proof.cid, passphrase))) {
+        storedFiles.push({ ...file, lastCid: proof.cid })
+        continue
+      }
+      if (!localContent && file.lastCid && (file.folderId === folder.id || folderKeysRef.current[file.folderId] === passphrase)) {
         storedFiles.push(file)
         continue
       }
@@ -87,17 +93,41 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       const cid = await saveEncryptedFile({ folder, file: fileWithContent, passphrase, originNode: settingsRef.current.nodeId, runtimeNodeId: settingsRef.current.nodeId})
       syncLog('storage_add complete for file content', { folderId: folder.id, fileFolderId: file.folderId, fileId: file.id, fileName: file.name, cid: shortLogValue(cid) })
       const storedFile = stampFilePatch(fileWithContent, { lastCid: cid }, new Date().toISOString(), settingsRef.current.nodeId)
-      rememberStoredFile(storedFile, folder, passphrase)
+      rememberStoredFile(storedFile, folder, passphrase, true)
       storedFiles.push(storedFile)
     }
     return storedFiles
   }
 
-  function isFileStoredForFolder(file: FileRecord, folder: FolderRecord, passphrase: string): boolean {
-    if (fileStoredForFolder(file, folder, passphrase)) return true
+  function hasLocalFileContent(file: FileRecord): boolean {
+    return Boolean(file.dataUrl || previewCached(file) || fileContentCacheRef.current[file.id] ||
+      restoredFileCid(file, folderKeysRef.current[file.folderId]))
+  }
+
+  // A previous storage_get verified the CID and key, but its cached blocks can be evicted.
+  async function canReadStoredFile(file: FileRecord, cid: string, passphrase: string): Promise<boolean> {
+    try {
+      const bundle = await loadEncryptedFile(cid, passphrase, storageRuntimeSettings())
+      return !!bundle.file.dataUrl && await verifyFileData(file, bundle.file.dataUrl)
+    } catch {
+      return false
+    }
+  }
+
+  async function hasPinnedFileContent(file: FileRecord): Promise<boolean> {
     if (!file.lastCid) return false
-    if (file.dataUrl || fileContentCacheRef.current[fileContentIdentity(file)] || fileContentCacheRef.current[file.id]) return false
-    if (file.folderId === folder.id || folderKeysRef.current[file.folderId] === passphrase) return true
+    const snapshot = snapshotRef.current
+    const parent = snapshot.folders.find(folder => folder.id === file.folderId)
+    const shared = nearestSharedAncestorFolder(snapshot, file.folderId)
+    for (const folder of new Set([parent, shared])) {
+      if (!folder) continue
+      const key = folderKeysRef.current[folder.id]
+      const proof = key && fileStoredForFolder(file, folder, key)
+      // A pin by itself can describe an incomplete manifest. Require a successful local write.
+      if (proof && proof.pinned && proof.cid === file.lastCid) {
+        return (await loadMistModule()).storage_is_pinned(proof.cid)
+      }
+    }
     return false
   }
 
@@ -257,14 +287,8 @@ export function createFileContentActions(options: FileContentOptions): FileConte
   }
 
   function canResolveFileContent(file: FileRecord): boolean {
-    const folderPassphrase = folderKeysRef.current[file.folderId]
-    const filePassphrase = fileShareKeysRef.current[file.id]
-    const folder = snapshotRef.current.folders.find((item) => item.id === file.folderId)
-    const sharedRoot = nearestSharedAncestorFolder(snapshotRef.current, file.folderId)
-    const sharedRootPassphrase = sharedRoot ? folderKeysRef.current[sharedRoot.id] : undefined
-    return Boolean(options.hasEscrowContent?.(file) || file.dataUrl || previewCached(file) || fileContentCacheRef.current[file.id] || (file.lastCid && folderPassphrase) ||
-      (file.lastCid && sharedRootPassphrase) || ((file.lastShareCid ?? file.lastCid) && filePassphrase) ||
-      (folder?.lastCid && folderPassphrase) || (sharedRoot?.lastCid && sharedRootPassphrase))
+    return Boolean(options.hasEscrowContent?.(file) || file.dataUrl || previewCached(file) || fileContentCacheRef.current[file.id] ||
+      fileContentCandidates(file).length || folderBundleContentCandidate(file))
   }
 
   function requestFileContentRepair(file: FileRecord, kind: FileContentFailureKind): void {
@@ -364,7 +388,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       if (!repairedFile) return
       const root = nearestSharedAncestorFolder(snapshotRef.current, repairedFile.folderId)
       if (root?.id !== sharedRoot.id || folderKeysRef.current[root.id] !== passphrase) return
-      rememberStoredFile(repairedFile, root, passphrase)
+      rememberStoredFile(repairedFile, root, passphrase, true)
       networkRef?.current.broadcastShare({ type: 'folder-change', clock: snapshotRef.current.clock + 1,
         changeType: 'file-upserted', folderId: root.id, folderName: root.name,
         fileId: repairedFile.id, fileName: repairedFile.name, file: repairedFile, cid }, root.sharedRoomId)
@@ -397,8 +421,8 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return activeFiles(snapshot).some((file) => (
       folderIds.has(file.folderId) &&
       shouldTrackFileStorageForFolder(snapshot, file, folder.id) &&
-      Boolean(file.dataUrl || previewCached(file) || fileContentCacheRef.current[file.id]) &&
-      !isFileStoredForFolder(file, folder, passphrase)
+      hasLocalFileContent(file) &&
+      !fileStoredForFolder(file, folder, passphrase)
     ))
   }
 
@@ -414,6 +438,10 @@ export function createFileContentActions(options: FileContentOptions): FileConte
         if (!await verifyFileData(file, bundle.file.dataUrl)) throw new Error('File checksum mismatch')
         assertCurrentContent(file)
         rememberResolvedFileCandidate(file, candidate)
+        // A local restored bundle may serve an alias with the same bytes but a different MIME type.
+        if (candidate.source === 'local-vault' && bundle.file.mimeType !== file.mimeType) {
+          return `data:${file.mimeType};base64,${bundle.file.dataUrl.slice(bundle.file.dataUrl.indexOf(',') + 1)}`
+        }
         return bundle.file.dataUrl
       } catch (error) {
         lastError = error
@@ -504,8 +532,18 @@ export function createFileContentActions(options: FileContentOptions): FileConte
   }
 
   function fileContentCandidates(file: FileRecord): FileContentCandidate[] {
+    const candidates = candidatesAtLocation(file)
+    const before = fileBeforeVaultMove(file)
+    // The old key can recover verified bytes, but its CID cannot be a destination storage proof.
+    if (before) candidates.push(...candidatesAtLocation(before).map(c => ({ ...c, source: 'local-vault' })))
+    return candidates
+  }
+
+  function candidatesAtLocation(file: FileRecord): FileContentCandidate[] {
     const candidates: FileContentCandidate[] = []
     const folderPassphrase = folderKeysRef.current[file.folderId]
+    const restored = restoredFileCid(file, folderPassphrase)
+    if (restored) candidates.push({ cid: restored, passphrase: folderPassphrase, source: 'local-vault' })
     const sharedRoot = nearestSharedAncestorFolder(snapshotRef.current, file.folderId)
     const sharedRootPassphrase = sharedRoot ? folderKeysRef.current[sharedRoot.id] : undefined
     if (file.lastCid && sharedRoot && sharedRootPassphrase) candidates.push({ cid: file.lastCid, passphrase: sharedRootPassphrase, source: sharedRoot.id === file.folderId ? 'folder' : 'shared-root' })
@@ -536,16 +574,18 @@ export function createFileContentActions(options: FileContentOptions): FileConte
         : undefined
   }
 
-  function rememberStoredFile(file: FileRecord, folder: FolderRecord, passphrase: string): void {
+  function rememberStoredFile(file: FileRecord, folder: FolderRecord, passphrase: string, pinned = false): void {
     if (!file.lastCid || !fileContentStorageRef) return
+    const previous = fileStoredForFolder(file, folder, passphrase)
     fileContentStorageRef.current[fileStorageProofKey(file, folder, passphrase)] = JSON.stringify({
       cid: file.lastCid,
       signature: fileStorageProof(file),
+      pinned: pinned || (previous?.cid === file.lastCid && previous.pinned),
     } satisfies StoredFileProof)
   }
 
   function rememberResolvedFileCandidate(file: FileRecord, candidate: FileContentCandidate): void {
-    if (candidate.source === 'file-share') return
+    if (candidate.source === 'file-share' || candidate.source === 'local-vault') return
     const folder = candidate.source === 'shared-root'
       ? nearestSharedAncestorFolder(snapshotRef.current, file.folderId)
       : snapshotRef.current.folders.find((item) => item.id === file.folderId)
@@ -568,13 +608,13 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return `${file.checksum}:${file.size}:${file.version}:${file.deletedAt ?? ''}`
   }
 
-  function fileStoredForFolder(file: FileRecord, folder: FolderRecord, passphrase: string): FileRecord | undefined {
+  function fileStoredForFolder(file: FileRecord, folder: FolderRecord, passphrase: string): StoredFileProof | undefined {
     const raw = fileContentStorageRef?.current[fileStorageProofKey(file, folder, passphrase)]
     if (!raw) return undefined
     try {
       const stored = JSON.parse(raw) as Partial<StoredFileProof>
-      if (!stored.cid || stored.signature !== fileStorageProof(file)) return undefined
-      return { ...file, lastCid: stored.cid }
+      if (typeof stored.cid !== 'string' || !stored.cid || stored.signature !== fileStorageProof(file)) return undefined
+      return { cid: stored.cid, signature: stored.signature, pinned: stored.pinned === true }
     } catch {
       return undefined
     }
@@ -664,7 +704,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return 'unknown'
   }
 
-  return { canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents }
+  return { canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasPinnedFileContent, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents }
 }
 
 function shouldRequestFileContentRepair(kind: FileContentFailureKind): boolean {

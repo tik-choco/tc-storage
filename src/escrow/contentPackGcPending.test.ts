@@ -21,8 +21,7 @@ import {
   validateCheckpoint,
 } from '../folder/folderCheckpoint'
 import type { FolderCheckpoint, PackEntry, RetiredPack } from '../folder/folderCheckpoint'
-import { deriveEscrowKeys, sha256, utf8 } from './crypto'
-import { buildHead } from './head'
+import { buildHead, deriveEscrowKeys, sha256, utf8 } from '@tik-choco/mistvault'
 import { GcServer, controller, craftProtected, empty, file, manifest, resetHarness, session, sources, time } from './contentPackGcHarness'
 import { stampFilePatch } from '../storage/crdt'
 
@@ -317,7 +316,7 @@ describe('rv-w7b regressions', () => {
     expect(server.deleteLog).toEqual([])
     now += PACK_GC_GRACE_MS + 1
     await r.c.flush()
-    expect(r.c.view.status).toBe('saved')
+    expect(r.c.view.status, r.c.view.reason).toBe('saved')
     expect(server.deleteLog.length).toBeGreaterThanOrEqual(MAX_PACKS - 1)
     expect(await untracked(server, r.stored.checkpoint!)).toEqual([])
   }, 120000)

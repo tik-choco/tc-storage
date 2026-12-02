@@ -1,6 +1,8 @@
 import { isEd25519DidKey, loadStoredDidIdentity, signStringWithDidIdentity, verifyStringWithDid } from '../crypto/didIdentity.js'
 import type { ShareEnvelope } from './p2pTypes.js'
 
+const compareKeys = new Intl.Collator('en').compare
+
 const decoder = new TextDecoder()
 
 export function parseMistEvent(event: unknown): ShareEnvelope | undefined {
@@ -113,6 +115,6 @@ function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, item]) => item !== undefined)
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareKeys(left, right))
   return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(',')}}`
 }

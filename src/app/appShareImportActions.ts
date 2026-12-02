@@ -128,11 +128,12 @@ export function createShareImportActions(options: ShareImportOptions) {
       const bundle = await fetchFolderShareBundle(share, passphrase)
       syncLog('storage_get complete for folder-share', { ...shareLogDetails(share), folderId: bundle.folder.id, folderName: bundle.folder.name, fileCount: bundle.files.length })
       const now = new Date().toISOString()
+      const localFolders = snapshotRef.current.folders
       clearFolderSyncTimer(bundle.folder.id)
       // Merge folder+file metadata first (no legacy body upload yet) so the folder row and its
       // file rows can render right away; the slow re-upload pass runs in the background below.
       mergeFolderBundleIntoSnapshot(bundle, share, 'folder.sync', `${bundle.folder.name} を自動同期`, now, true)
-      setFolderKeys((current) => ({ ...current, ...folderKeyUpdatesForBundle(bundle, passphrase) }))
+      setFolderKeys((current) => ({ ...current, ...folderKeyUpdatesForBundle(bundle, passphrase, current, localFolders) }))
       rememberFolderPeer(share)
       markPendingShareImported(share)
       clearShareFailure(share)
@@ -244,11 +245,12 @@ export function createShareImportActions(options: ShareImportOptions) {
 
   async function importFolderShare(share: PendingShare, passphrase: string) {
     const bundle = await fetchFolderShareBundle(share, passphrase)
+    const localFolders = snapshotRef.current.folders
     clearFolderSyncTimer(bundle.folder.id)
     // Merge metadata first, same staging as the auto-import path, then re-upload legacy bodies
     // in the background so the manual "取り込み" action doesn't block on it either.
     mergeFolderBundleIntoSnapshot(bundle, share, 'folder.import', `${bundle.folder.name} を復号して取り込み`, new Date().toISOString(), true)
-    setFolderKeys((current) => ({ ...current, ...folderKeyUpdatesForBundle(bundle, passphrase) }))
+    setFolderKeys((current) => ({ ...current, ...folderKeyUpdatesForBundle(bundle, passphrase, current, localFolders) }))
     rememberFolderPeer({ ...share, folderId: bundle.folder.id })
     setCurrentFolderId(bundle.folder.id)
     setNotice({ tone: 'success', text: `${bundle.folder.name} を取り込みました` })

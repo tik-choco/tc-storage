@@ -66,6 +66,29 @@
   transform-origin: calc(100% - 20px) 0;
 }
 
+.workspace-vault,
+.folder-vault {
+  --mv-fg: var(--text-h);
+  --mv-muted: var(--text-subtle);
+  --mv-border: var(--border-strong);
+  --mv-accent: var(--accent);
+  --mv-bg: var(--surface-2);
+  --mv-error: var(--danger);
+}
+
+.workspace-vault {
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--mv-border);
+}
+
+.workspace-vault > p {
+  margin: 10px 0 0;
+  color: var(--mv-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .profile-popover {
   width: min(320px, calc(100vw - 28px));
 }

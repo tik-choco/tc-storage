@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
-import { EscrowClient, EscrowRequestError } from './client'
-import type { EscrowTransport } from './client'
-import { deriveEscrowKeys, fromHex, utf8 } from './crypto'
-import { headHash } from './head'
-import type { EscrowHead } from './head'
-import { encodeEscrowMessage, parseEscrowMessage } from './protocol'
-import type { EscrowMessage } from './protocol'
+import {
+  buildHead,
+  deriveEscrowKeys,
+  encodeEscrowMessage,
+  EscrowClient,
+  EscrowRequestError,
+  fromHex,
+  headHash,
+  parseEscrowMessage,
+  signHead,
+  utf8,
+} from '@tik-choco/mistvault'
+import type { EscrowHead, EscrowMessage, EscrowTransport } from '@tik-choco/mistvault'
 import { vector, deleteVector } from './vectors.fixture'
 
 class FakeTransport implements EscrowTransport {
@@ -218,7 +224,6 @@ describe('EscrowClient', () => {
       await expect(client.fetchLatest(vector.input.app, vector.input.roomId)).rejects.toThrow('head verification')
       transport.head = fixture()
       const keys = await deriveEscrowKeys('other-app', vector.input.roomId)
-      const { buildHead } = await import('./head')
       transport.head = await buildHead({ ...keys, slot: vector.slot }, {
         seq: 1, parent: null, cid: vector.head_signed.cid, size: 46, sha256: fixture().sha256, comp: 'none', schema: 'test/1',
       })
@@ -241,7 +246,6 @@ describe('restore limits and authenticated context', () => {
     const transport = new FakeTransport()
     const keys = await deriveEscrowKeys(vector.input.app, vector.input.roomId)
     const { sig: _sig, ...unsigned } = fixture()
-    const { signHead } = await import('./head')
     transport.head = await signHead({ ...unsigned, seq: 2 }, keys)
     transport.blobs.set(vector.head_signed.cid, fromHex(vector.blob_hex))
     const client = new EscrowClient(transport, 'escrow')

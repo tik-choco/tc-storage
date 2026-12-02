@@ -1,8 +1,5 @@
-import { EscrowClient } from '../escrow/client'
-import type { EscrowTransport } from '../escrow/client'
-import type { EscrowHead } from '../escrow/head'
-import { headHash } from '../escrow/head'
-import { deriveAutoRoom, sha256 } from '../escrow/crypto'
+import { deriveAutoRoom, encodeEscrowMessage, EscrowClient, headHash, sha256 } from '@tik-choco/mistvault'
+import type { EscrowHead, EscrowTransport } from '@tik-choco/mistvault'
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
 import { createMistEscrowTransport } from '../escrow/mistTransport.js'
 import type { StorageEscrowTransport } from '../escrow/mistTransport.js'
@@ -23,14 +20,18 @@ import {
   projectFolder,
   sanitizePendingUploads,
   validateCheckpoint,
+  validatePendingPacks,
 } from '../folder/folderCheckpoint.js'
-import type { FolderCheckpoint, PackEntry, PendingUpload } from '../folder/folderCheckpoint.js'
+import type { FolderCheckpoint, PackEntry, PendingUpload, RetiredPack } from '../folder/folderCheckpoint.js'
 import {
   buildContentPacks,
+  deleteHolders,
+  deleteReceiptKey,
   mergeRetirementLists,
   PACK_GC_GRACE_MS,
   PACK_GC_MIN_GENERATIONS,
   planPackGc,
+  pendingDeletion,
   providerCanDelete,
   reconcileUploads,
   sweepDeleting,
@@ -48,15 +49,17 @@ import { escrowAppRooms } from '../escrow/appRooms.js'
 export type FolderEscrowStatus =
   'off' | 'searching' | 'restoring' | 'ready' | 'saving' | 'saved' | 'saved-with-omissions' | 'error'
 export interface FolderEscrowView {
+  mode: NonNullable<FolderRecord['escrow']>['mode']
   room: string
   status: FolderEscrowStatus
+  providerSeen: boolean
   savedAt: number
   reason?: string
   protectedFiles: number
   totalFiles: number
   slotsInUse: number
   retiredCount: number
-  /** Files whose content is not protected because the live packs would exceed the capacity cap. */
+  /** Files omitted from the current checkpoint due to capacity or unavailable bytes. */
   omittedFiles: number
 }
 export interface FolderEscrowContext {
@@ -89,7 +92,8 @@ export class FolderEscrowController {
   private ctx: FolderEscrowContext
   private client?: EscrowClient
   private discovery?: StorageEscrowTransport
-  private local: EscrowLocal = { lastSeq: 0, lastHash: null, providerSeen: false, savedAt: 0 }
+  private local: EscrowLocal & { deleteReceipts?: Record<string, string>; pendingPacks?: PackEntry[] } =
+    { lastSeq: 0, lastHash: null, providerSeen: false, savedAt: 0 }
   private checkpoint: FolderCheckpoint | null = null
   private contentSources: FolderCheckpoint[] = []
   private closed = false
@@ -101,24 +105,24 @@ export class FolderEscrowController {
   private retry = 0
   private timer?: ReturnType<typeof setTimeout>
   private hello?: ReturnType<typeof setInterval>
-  private peerOff?: () => void
+  private provider?: string
   private work?: Promise<void>
-  private session?: {
-    client: EscrowClient
-    transport: StorageEscrowTransport
-  }
-  // Uploads of a save that has not been ACKed (by slot): reused by retries, retired if never referenced.
-  private pendingPacks = new Map<string, PackEntry>()
+  private sessions = new Map<EscrowClient, StorageEscrowTransport>()
+  // Packs uploaded or observed since the last manifest ACK, including their known holders.
+  private pendingPacks = new Map<string, { pack: PackEntry; reusable: boolean; observed: boolean }>()
+  // Successful signed DELETE requests, kept until the next manifest drops their slots.
+  private confirmedDeletes = new Map<string, string>()
   // Pack uploads recorded durably before their PUT (by nonce) until a manifest tracks their slot.
   private uploads = new Map<string, PendingUpload>()
   private loads = new Map<string, Promise<string>>()
   private contentTransports = new Set<StorageEscrowTransport>()
-  private viewValue: FolderEscrowView = {
-    room: '', status: 'searching', savedAt: 0,
-    protectedFiles: 0, totalFiles: 0, slotsInUse: 0, retiredCount: 0, omittedFiles: 0,
-  }
+  private viewValue: FolderEscrowView
   constructor(ctx: FolderEscrowContext) {
     this.ctx = ctx
+    this.viewValue = {
+      mode: ctx.setting?.mode ?? 'auto', room: '', status: 'searching', providerSeen: false, savedAt: 0,
+      protectedFiles: 0, totalFiles: 0, slotsInUse: 0, retiredCount: 0, omittedFiles: 0,
+    }
   }
   get view(): FolderEscrowView {
     return this.viewValue
@@ -166,6 +170,8 @@ export class FolderEscrowController {
       this.local = await (this.ctx.loadLocal?.(room) ?? loadFolderEscrow(this.ctx.folderId, this.ctx.key, room))
       this.viewValue.savedAt = this.local.savedAt
       this.uploads = new Map(sanitizePendingUploads(this.local.pendingUploads).map((u) => [u.nonce, u]))
+      const pendingPacks = await validatePendingPacks(this.local.pendingPacks, this.ctx.folderId, this.ctx.key)
+      this.pendingPacks = new Map(pendingPacks.map((pack) => [packSlot(pack), { pack, reusable: false, observed: true }]))
       // Persisted descriptors are untrusted and must pass the same remote validation.
       if (this.local.checkpoint)
         this.checkpoint = await validateCheckpoint(
@@ -183,34 +189,44 @@ export class FolderEscrowController {
           )
       }
       if (this.checkpoint) this.contentSources.push(this.checkpoint)
+      for (const source of this.contentSources) {
+        for (const pack of source.deleting ?? []) {
+          for (const holder of deleteHolders(pack)) {
+            const receipt = deleteReceiptKey(pack, holder)
+            if (this.local.deleteReceipts?.[receipt] === pack.head.sig ||
+                this.local.deleteReceipts?.[packSlot(pack)] === JSON.stringify([holder, pack.head.sig]))
+              this.confirmedDeletes.set(receipt, pack.head.sig)
+          }
+        }
+      }
       if (!this.roomAvailable()) return
       if (this.ctx.enabled === false) {
         this.setStatus('searching')
         return
       }
-      this.discovery = this.transport()
-      this.client = this.makeClient(this.discovery, room)
-      this.client.onProvider(() => {
-        if (!this.closed && !this.work && !this.initialized) void this.restore()
+      const discovery = this.discovery = this.transport()
+      const client = this.client = this.makeClient(discovery, room)
+      client.onProvider(() => {
+        if (this.closed) return
+        const preferred = [...client.providers.keys()].sort()[0]
+        if (preferred !== this.provider) this.initialized = false
+        this.provider = preferred
+        if (!this.provider) this.setStatus('searching')
+        else if (!this.work && !this.initialized) void this.restore()
       })
-      this.peerOff = this.discovery.onPeer(room, (_id, joined) => {
-        if (!joined && !this.closed) {
-          this.initialized = false
-          this.setStatus('searching')
-        }
-      })
-      await this.client.join()
-      if (!this.roomAvailable()) return
-      if (!this.work) this.setStatus('searching')
-      this.hello = setInterval(() => {
+      this.hello = setInterval(async () => {
         if (!this.roomAvailable()) return
         try {
-          this.discovery?.send(room, null, new TextEncoder().encode('{"v":1,"type":"escrow_hello"}'))
+          if (client.providers.size) discovery.send(room, null, encodeEscrowMessage({ v: 1, type: 'escrow_hello' }))
+          else await client.join(true)
         } catch {
           /* Retry after runtime recovery. */
         }
-        if (!this.work && this.dirty !== this.acknowledged && this.client?.providers.size) this.schedule()
+        if (!this.work && this.dirty !== this.acknowledged && client.providers.size) this.schedule()
       }, 10000)
+      await client.join()
+      if (!this.roomAvailable()) return
+      if (!this.provider) this.setStatus('searching')
       this.observe()
     } catch (error) {
       if (!this.closed) {
@@ -240,11 +256,12 @@ export class FolderEscrowController {
     const snapshot = this.ctx.snapshot(),
       ids = descendantFolderIds(snapshot.folders, this.ctx.folderId)
     const files = snapshot.files.filter((f) => !f.deletedAt && ids.has(f.folderId))
-    const contents = [this.checkpoint, ...this.contentSources].flatMap((c) => c?.contents ?? [])
+    const contents = this.checkpoint?.contents ?? []
     this.viewValue = {
       ...this.viewValue,
       status,
       reason,
+      providerSeen: this.viewValue.providerSeen || this.local.providerSeen || Boolean(this.provider),
       protectedFiles: files.filter((file) =>
         contents.some((c) => c.fileId === file.id && c.checksum === file.checksum && c.size === file.size),
       ).length,
@@ -257,12 +274,18 @@ export class FolderEscrowController {
     }
     this.ctx.changed(this.viewValue)
   }
+  private uploadRecordsHolders(pack: PackEntry): boolean {
+    const holder = pack.nonce ? this.uploads.get(pack.nonce)?.provider : undefined
+    return holder !== undefined && pack.holders?.every((id) => id === holder) === true
+  }
   private async persist(): Promise<void> {
     const local = {
       ...this.local,
       ...(this.checkpoint && { checkpoint: this.checkpoint }),
       contentSources: this.contentSources.filter((c) => c !== this.checkpoint).slice(-2),
       pendingUploads: [...this.uploads.values()],
+      pendingPacks: [...this.pendingPacks.values()].flatMap(({ pack, observed }) => observed ? [pack] : []),
+      deleteReceipts: Object.fromEntries(this.confirmedDeletes),
     }
     if (this.ctx.persist) await this.ctx.persist(this.view.room, local)
     else await persistFolderEscrow(this.ctx.folderId, this.ctx.key, this.view.room, local)
@@ -325,13 +348,13 @@ export class FolderEscrowController {
   }
   private async transaction<T>(
     action: (client: EscrowClient, transport: StorageEscrowTransport) => Promise<T>,
+    provider = this.provider,
   ): Promise<T> {
     if (!this.roomAvailable()) throw new Error('Escrow controller closed')
-    const provider = [...(this.client?.providers.keys() ?? [])].sort()[0]
     if (!provider) throw new Error('No escrow provider')
     const transport = this.transport(provider),
       client = this.makeClient(transport, this.view.room)
-    this.session = { client, transport }
+    this.sessions.set(client, transport)
     const offLoss = transport.onPeer(this.view.room, (_id, joined) => {
       if (!joined) client.dispose()
     })
@@ -344,7 +367,7 @@ export class FolderEscrowController {
       offLoss()
       await transport.releasePins()
       client.dispose()
-      if (this.session?.client === client) this.session = undefined
+      this.sessions.delete(client)
     }
   }
   private async fetch(client: EscrowClient): Promise<{
@@ -376,6 +399,7 @@ export class FolderEscrowController {
   }
   private restore(): Promise<void> {
     if (this.work || this.closed || !this.client?.providers.size) return this.work ?? Promise.resolve()
+    const provider = this.provider
     this.setStatus('restoring')
     this.work = serial(() =>
       this.transaction(async (client, transport) => {
@@ -389,10 +413,12 @@ export class FolderEscrowController {
         }
         this.local.providerSeen = true
         await this.persist()
+        transport.assertProvider()
+        if (this.provider !== provider) return
         this.initialized = true
         this.retry = 0
         this.setStatus('ready')
-      }),
+      }, provider),
     )
       .catch((error) => {
         if (!this.closed) {
@@ -402,7 +428,8 @@ export class FolderEscrowController {
       })
       .finally(() => {
         this.work = undefined
-        if (this.initialized && !this.closed) {
+        if (!this.closed && this.provider && this.provider !== provider) void this.restore()
+        else if (this.initialized && !this.closed) {
           this.observe()
           this.schedule()
         }
@@ -422,7 +449,7 @@ export class FolderEscrowController {
       !this.closed &&
       this.ctx.setting?.mode !== 'off' &&
       this.client?.providers.size &&
-      this.acknowledged < revision
+      (!this.initialized || this.acknowledged < revision)
     ) {
       if (!this.initialized) await this.restore()
       else await this.save()
@@ -444,6 +471,9 @@ export class FolderEscrowController {
       savedAt: Date.now(),
       providerSeen: true,
     }
+    const receipts = new Set([checkpoint, ...this.contentSources].flatMap(c =>
+      (c.deleting ?? []).flatMap(pack => deleteHolders(pack).map(holder => deleteReceiptKey(pack, holder)))))
+    for (const receipt of this.confirmedDeletes.keys()) if (!receipts.has(receipt)) this.confirmedDeletes.delete(receipt)
     await this.persist()
   }
   private save(): Promise<void> {
@@ -460,11 +490,51 @@ export class FolderEscrowController {
     this.work = serial(() =>
       this.transaction(async (client, transport) => {
         this.setStatus('saving')
+        const [provider] = client.providers.keys()
+        const atProvider = async <T>(id: string, action: (c: EscrowClient, t: StorageEscrowTransport) => Promise<T>) => {
+          if (id === provider) return action(client, transport)
+          if (!this.client?.providers.has(id)) return
+          try {
+            return await this.transaction(action, id)
+          } catch {
+            transport.assertProvider()
+            if (this.closed) throw new Error('Escrow controller closed')
+            // The other provider can disconnect independently of the manifest writer.
+          }
+        }
+        const sweep = async (entries: RetiredPack[], committed?: ReadonlySet<string>) => {
+          // A provider's absence or failure leaves its targets pending while other holders make progress.
+          for (const holder of new Set(entries.flatMap(deleteHolders))) {
+            const targets = entries.filter(pack => deleteHolders(pack).includes(holder))
+            await atProvider(holder, (c, t) => sweepDeleting({
+              client: c, assertProvider: () => t.assertProvider(), confirmedDeletes: this.confirmedDeletes,
+            }, this.ctx.folderId, this.ctx.key, targets, committed))
+          }
+          return entries.flatMap(pack => pendingDeletion(pack, this.confirmedDeletes))
+        }
+        const reconcile = async (tracked: Set<string>, seq: number) => {
+          const candidates: PackEntry[] = [], keep: PendingUpload[] = []
+          const byProvider = new Map<string, PendingUpload[]>()
+          for (const upload of this.uploads.values()) {
+            const holder = upload.provider ?? provider
+            if (!byProvider.has(holder)) byProvider.set(holder, [])
+            byProvider.get(holder)!.push(upload)
+          }
+          for (const [holder, uploads] of byProvider) {
+            const found = await atProvider(holder, (c, t) => reconcileUploads(
+              { client: c, provider: holder, assertProvider: () => t.assertProvider() }, this.ctx.folderId, this.ctx.key, uploads, tracked, seq))
+            if (found) candidates.push(...found.candidates)
+            keep.push(...(found?.keep ?? uploads))
+          }
+          return { candidates, keep }
+        }
         let gcPasses = 0
         for (let attempt = 0; attempt < 3; ) {
           const latest = await this.fetch(client)
           transport.assertProvider()
           if (!this.roomAvailable()) return
+          const recordedPacks = new Map([...(this.checkpoint?.retained ?? []), ...(this.checkpoint?.packs ?? [])]
+            .map((pack) => [packSlot(pack), pack]))
           if (latest) {
             if (this.checkpoint) this.ctx.merge(this.checkpoint)
             this.ctx.merge(latest.checkpoint)
@@ -475,13 +545,31 @@ export class FolderEscrowController {
           if (this.checkpoint) snapshot = mergeFolderCheckpoint(snapshot, this.checkpoint)
           const scoped = projectFolder(snapshot, this.ctx.folderId)
           const signature = checkpointFingerprint(snapshot, this.ctx.folderId)
+          const base = latest?.checkpoint ?? null
+          const includePendingHolders = (pack: PackEntry | RetiredPack) => {
+            const pending = this.pendingPacks.get(packSlot(pack))?.pack
+            if (pending?.holders && pending.head.sig === pack.head.sig)
+              pack.holders = [...new Set([...(pack.holders ?? []), ...pending.holders])].sort()
+          }
           const packSession = {
-            client, transport,
+            client, transport, provider,
             assertProvider: () => {
               transport.assertProvider()
               if (!this.roomAvailable()) throw new Error('Escrow controller closed')
             },
-            onPack: (pack: PackEntry) => this.pendingPacks.set(packSlot(pack), pack),
+            onPack: async (pack: PackEntry) => {
+              const slot = packSlot(pack)
+              const hadReceipt = this.confirmedDeletes.delete(deleteReceiptKey(pack, provider))
+              includePendingHolders(pack)
+              const previous = this.pendingPacks.get(slot)
+              const known = previous?.pack ?? recordedPacks.get(slot)
+              const alreadyRecorded = known?.head.sig === pack.head.sig &&
+                pack.holders?.every(holder => known.holders?.includes(holder))
+              const needsSave = hadReceipt || (!alreadyRecorded && !this.uploadRecordsHolders(pack))
+              this.pendingPacks.set(slot, { pack, reusable: true, observed: needsSave || previous?.observed === true })
+              // Keep new holder evidence even if the next manifest is rejected or never sent.
+              if (needsSave) await this.persist()
+            },
             onUpload: async (upload: PendingUpload) => {
               // Never upload without room for a durable intent; the save is retried after GC.
               if (this.uploads.size >= MAX_PENDING_UPLOADS)
@@ -496,13 +584,24 @@ export class FolderEscrowController {
           // manifest parented on it: content that is needed is uploaded under a new nonce.
           const lists = mergeRetirementLists(latest?.checkpoint ?? null, this.contentSources)
           const blocked = new Set([...lists.retired, ...lists.deleting].map(packSlot))
-          const deleting = await sweepDeleting(packSession, this.ctx.folderId, this.ctx.key, lists.deleting)
+          for (const pack of [...lists.retired, ...lists.deleting]) includePendingHolders(pack)
+          const deleting = await sweep(lists.deleting, new Set(latest?.checkpoint.deleting?.map(packSlot)))
           // GC-only manifests (same content, new lists) run first when uploads need room or the
           // upload intents pile up: they rotate the previous generation's packs into `retired`,
           // move eligible retired packs to deleting, advance the generation grace and fold
           // unresolved uploads into `retired`. Without any manifest yet, the first one carries
           // the folder metadata only (no files), so intents can still be folded.
-          const base = latest?.checkpoint ?? null
+          const unblockedPacks = (reusableOnly = false) => [...this.pendingPacks.values()]
+            .filter(({ pack, reusable }) => (!reusableOnly || reusable) && !blocked.has(packSlot(pack)))
+            .map(({ pack }) => pack)
+          const planGc = (packs: PackEntry[], pending: PackEntry[]) => {
+            // The same head can have separate live, retained and cached descriptors.
+            for (const pack of [...packs, ...(base?.packs ?? []), ...(base?.retained ?? [])]) includePendingHolders(pack)
+            return planPackGc({
+              packs, previous: base, retired: lists.retired, deleting, pending,
+              now: Date.now(), seq, canDelete: providerCanDelete(client), deleteProvider: provider,
+            })
+          }
           const slotsNow = base ? manifestSlots(base).size : 0
           const pressure = this.uploads.size >= PENDING_UPLOAD_PRESSURE
           // A manifest from before the live-pack cap may hold too many live packs for a replacement
@@ -511,14 +610,9 @@ export class FolderEscrowController {
           if (gcPasses <= PACK_GC_MIN_GENERATIONS && (slotsNow >= GC_FIRST_SLOTS || pressure || overCap)) {
             const trimmed = overCap ? trimLivePacks(base!, MAX_LIVE_PACKS) : null
             const folded = pressure
-              ? await reconcileUploads(packSession, this.ctx.folderId, this.ctx.key, [...this.uploads.values()],
-                  new Set(base ? manifestSlots({ ...base, retired: lists.retired, deleting }) : []), seq)
+              ? await reconcile(new Set(base ? manifestSlots({ ...base, retired: lists.retired, deleting }) : []), seq)
               : { candidates: [] as PackEntry[], keep: [] as PendingUpload[] }
-            const gc = planPackGc({
-              packs: trimmed?.packs ?? base?.packs ?? [], previous: base, retired: lists.retired, deleting,
-              pending: pressure ? [...this.pendingPacks.values(), ...folded.candidates] : [],
-              now: Date.now(), seq, canDelete: providerCanDelete(client),
-            })
+            const gc = planGc(trimmed?.packs ?? base?.packs ?? [], pressure ? [...unblockedPacks(), ...folded.candidates] : [])
             const rotates = gc.retired.length > lists.retired.length
             // Retired packs that wait only for manifests need them to qualify.
             const advance = !gc.moved.length && lists.retired.some((p) => Date.now() - p.since >= PACK_GC_GRACE_MS)
@@ -554,16 +648,16 @@ export class FolderEscrowController {
                   this.uploads = new Map(folded.keep.map((u) => [u.nonce, u]))
                 }
                 await this.commit(only, latest, done)
-                await sweepDeleting(packSession, this.ctx.folderId, this.ctx.key, gc.moved).catch(() => {})
+                if (gc.moved.length) {
+                  await sweep(gc.moved).catch(() => {})
+                  await this.persist()
+                }
               }
               continue
             }
           }
           const reusable = new Map<string, PackEntry>()
-          for (const [slot, pack] of this.pendingPacks) {
-            if (blocked.has(slot)) this.pendingPacks.delete(slot)
-            else reusable.set(pack.digest, pack)
-          }
+          for (const pack of unblockedPacks(true)) reusable.set(pack.digest, pack)
           const content = await buildContentPacks(
             packSession,
             this.ctx.folderId,
@@ -583,13 +677,8 @@ export class FolderEscrowController {
             ...manifestSlots({ packs: latest?.checkpoint.packs ?? [], retained: latest?.checkpoint.retained, retired: lists.retired, deleting }),
             ...this.pendingPacks.keys(),
           ])
-          const orphans = await reconcileUploads(packSession, this.ctx.folderId, this.ctx.key,
-            [...this.uploads.values()], tracked, seq)
-          const plan = planPackGc({
-            packs: content.packs, previous: latest?.checkpoint ?? null,
-            retired: lists.retired, deleting, pending: [...this.pendingPacks.values(), ...orphans.candidates],
-            now: Date.now(), seq, canDelete: providerCanDelete(client),
-          })
+          const orphans = await reconcile(tracked, seq)
+          const plan = planGc(content.packs, [...unblockedPacks(), ...orphans.candidates])
           const checkpoint: FolderCheckpoint = {
             v: 1,
             rootFolderId: this.ctx.folderId,
@@ -629,8 +718,10 @@ export class FolderEscrowController {
             )
             // Phase two: only entries an ACKed manifest lists as deleting are deleted. A failure
             // leaves them for the next save (the slot is dropped from the list once it is gone).
-            if (plan.moved.length)
-              await sweepDeleting(packSession, this.ctx.folderId, this.ctx.key, plan.moved).catch(() => {})
+            if (plan.moved.length) {
+              await sweep(plan.moved).catch(() => {})
+              await this.persist()
+            }
             return
           }
           if (result.type === 'error') throw new Error(result.code + ': ' + result.message)
@@ -648,7 +739,10 @@ export class FolderEscrowController {
       })
       .finally(() => {
         this.work = undefined
-        if (!this.closed && this.view.status !== 'error' && this.dirty !== this.acknowledged) this.schedule()
+        if (!this.closed && this.view.status !== 'error') {
+          if (this.provider && !this.initialized) void this.restore()
+          else if (this.dirty !== this.acknowledged) this.schedule()
+        }
       })
     return this.work
   }
@@ -703,11 +797,12 @@ export class FolderEscrowController {
     this.closed = true
     clearTimeout(this.timer)
     clearInterval(this.hello)
-    this.peerOff?.()
     this.client?.dispose()
-    this.session?.client.dispose()
+    for (const [client, transport] of this.sessions) {
+      client.dispose()
+      void transport.releasePins()
+    }
     for (const transport of this.contentTransports) transport.leave(this.view.room)
     this.contentTransports.clear()
-    void this.session?.transport.releasePins()
   }
 }

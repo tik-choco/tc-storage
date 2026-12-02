@@ -29,6 +29,7 @@ export type FolderStateAnnouncement = {
 
 export interface FileContentActions {
   canResolveFileContent: (file: FileRecord) => boolean
+  hasPinnedFileContent: (file: FileRecord) => Promise<boolean>
   downloadFolderAsZip: (folder: FolderRecord) => Promise<void>
   downloadStoredFile: (file: FileRecord) => Promise<void>
   ensureFileContent: (file: FileRecord, options?: { suppressRepairRequest?: boolean; trackProgress?: boolean }) => Promise<FileRecord>

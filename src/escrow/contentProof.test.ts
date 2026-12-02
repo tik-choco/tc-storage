@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import { createFileContentActions } from '../app/appFileContentActions'
 import { makeFileFromDataUrl, makeFolder, stripFileContent } from '../storage/domain'
 import type { StorageSnapshot } from '../storage/domain'
-import { sha256, utf8 } from './crypto'
+import { sha256, utf8 } from '@tik-choco/mistvault'
 
 it.each([false, true])(
   'publishes verified content after CID resolution (stale normal body: %s)',

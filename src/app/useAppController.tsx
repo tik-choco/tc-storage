@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'preact/hooks'
 import { useFolderEscrow } from './useFolderEscrow.js'
+import { useWorkspaceSetters, useWorkspaceVault } from './useWorkspaceVault.js'
 import { descendantFolderIds, filterByName, sortBrowserFiles, sortBrowserFolders } from './appHelpers.js'
 import { createAccessActions } from './appAccessActions.js'
 import { createBooksBackupInboxActions, booksBackupTopic } from './appBooksBackupInbox.js'
@@ -30,16 +31,17 @@ import { applyThemePreference, saveThemePreference } from '../storage/theme.js'
 import { isEd25519DidKey } from '../crypto/didIdentity.js'
 import { useMistShare, type ShareEnvelope, type ShareProfile } from '../p2p/p2p.js'
 import { roomIdsToMaintain } from '../storage/joinedRooms.js'
-import { makeFileShareUrl, makeFolderShareUrl } from '../share/shareLinks.js'
+import { makeFileShareUrl, makeFolderShareUrl, validFolderShareRoom } from '../share/shareLinks.js'
 import { useAppControllerRefs } from './useAppControllerRefs.js'
 import { useAppControllerState } from './useAppControllerState.js'
 import { useAppEffects } from './useAppEffects.js'
 import { useProfileAvatarPicker } from '../hooks/useProfileAvatarPicker.js'
 import { useTransferProgress } from '../hooks/useTransferProgress.js'
+import { useVaultLinkSettings } from '../vault/link.js'
 
 export function useAppController() {
   const {
-    settings, setSettings, settingsDraft, setSettingsDraft, snapshot, setSnapshot, folderKeys, setFolderKeys, fileShareKeys, setFileShareKeys,
+    settings, setSettings, settingsDraft, setSettingsDraft, snapshot, setSnapshot: writeSnapshot, folderKeys, setFolderKeys: writeFolderKeys, fileShareKeys, setFileShareKeys,
     folderPeers, setFolderPeers, currentFolderId, setCurrentFolderId, query, setQuery, folderNameDraft, setFolderNameDraft, importKeys, setImportKeys,
     browserSortMode, setBrowserSortMode, browserViewMode, setBrowserViewMode, pendingShares, setPendingShares, folderAccessModes, setFolderAccessModes, folderAccessRequests, setFolderAccessRequests,
     joinedRooms, setJoinedRooms, onboardingOpen, setOnboardingOpen,
@@ -88,7 +90,9 @@ export function useAppController() {
   const detailFolderPeers = detailFolder ? folderPeers[detailFolder.id] ?? [] : []
   const avatarUrl = settings.avatarFileId ? fileDataUrls[settings.avatarFileId] ?? '' : ''
   const draftAvatarUrl = settingsDraft.avatarFileId ? fileDataUrls[settingsDraft.avatarFileId] ?? '' : ''
-  const folderShareUrl = folderPanelFolder?.shareEnabled && isEd25519DidKey(settings.nodeId) && folderPanelFolderKey ? makeFolderShareUrl(folderPanelFolder, settings.roomId, shareProfile, settings.nodeId, folderPanelFolderKey, folderPanelAccessMode) : ''
+  const folderShareUrl = folderPanelFolder?.shareEnabled && validFolderShareRoom(folderPanelFolder) &&
+    isEd25519DidKey(settings.nodeId) && folderPanelFolderKey
+    ? makeFolderShareUrl(folderPanelFolder, settings.roomId, shareProfile, settings.nodeId, folderPanelFolderKey, folderPanelAccessMode) : ''
   const detailFileShareCid = detailFile?.lastShareCid ?? detailFile?.lastCid
   const fileShareUrl = detailFile && detailFileShareCid && detailFolder && fileShareKeys[detailFile.id] ? makeFileShareUrl(detailFile, detailFolder, settings.roomId, snapshot.clock, detailFileShareCid, fileShareKeys[detailFile.id], shareProfile) : ''
   const previewFiles = useMemo(() => (selectedFile ? filesInFolder(snapshot, selectedFile.folderId) : fileRows), [fileRows, selectedFile, snapshot])
@@ -109,10 +113,13 @@ export function useAppController() {
     helloResponseAtRef, importKeysRef, networkRef, pendingSharesRef, settingsRef, snapshotRef,
     syncInFlightRef, syncSignaturesRef, syncTimersRef,
   } = useAppControllerRefs({ fileContentCache, fileShareKeys, folderAccessModes, folderKeys, importKeys, network, pendingShares, settings, snapshot })
+  const { setSnapshot, setFolderKeys } = useWorkspaceSetters(snapshotRef, writeSnapshot, folderKeysRef, writeFolderKeys)
 
   const peerActions = createPeerActions({ setFolderPeers, settingsRef })
   const fileContent = createFileContentActions({ ...transfer, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
   const escrow = useFolderEscrow({ snapshot, folderKeys, pendingShares, roomIds, nodeId: settings.nodeId, connected: network.state.mode === 'mistlib', setSnapshot, ensureFileContent: fileContent.ensureFileContent })
+  useWorkspaceVault({ snapshotRef, folderKeysRef, fileContentCacheRef, setFileContentCache, setSnapshot, setFolderKeys,
+    ensureFileContent: fileContent.ensureFileContent, hasPinnedFileContent: fileContent.hasPinnedFileContent, roomIds, nodeId: settings.nodeId })
   escrowCallbacksRef.current = escrow
   escrowFlushRef.current = () => escrow.flush()
   const folderSync = createFolderSyncActions({ ensureFolderFilesStored: fileContent.ensureFolderFilesStored, folderKeysRef, folderStateAnnouncementsRef, hasUntrustedFolderContent: fileContent.hasUntrustedFolderContent, networkRef, setNotice, setSnapshot, settingsRef, snapshotRef, syncInFlightRef, syncSignaturesRef, syncTimersRef })
@@ -141,6 +148,7 @@ export function useAppController() {
   })
   const shareImport = createShareImportActions({ accessRequestKeysRef, autoImportCidsRef, autoImportFailuresRef, autoImportInFlightRef, clearFolderSyncTimer: folderSync.clearFolderSyncTimer, importKeys, materializeFolderBundleFiles: fileContent.materializeFolderBundleFiles, networkRef, pendingSharesRef, rememberFolderPeer: peerActions.rememberFolderPeer, setBusy, setCurrentFolderId, setDetailFileId, setFileContentCache, setFileShareKeys, setFolderKeys, setImportKeys, setNotice, setPendingShares, setShareImportProgress, setSnapshot, settingsRef, snapshotRef, syncSignaturesRef })
   const panel = createPanelActions({ previewFiles, profileImageFiles, selectedFileId, setCurrentFolderId, setDetailFileId, setExpandedPreviewOpen, setFolderNameDraft, setFolderPanelFolderId, setFolderPanelMode, setFolderPanelOpen, setImportKeys, setJoinedRooms, setNotice, setPendingShares, setPopoverPositions, setProfileOpen, setSelectedFileId, setSettings, setSettingsOpen, settings, settingsDraft })
+  useVaultLinkSettings(panel.openSettings)
   const envelope = createEnvelopeActions({ announceSharedFolders: folderSync.announceSharedFolders, autoImportCidsRef, autoImportFolderShare: shareImport.autoImportFolderShare, autoImportInFlightRef, autoImportLinkedShare: shareImport.autoImportLinkedShare, currentFolderId, detailFileId, folderKeysRef, folderPanelFolderId, handleFileContentRepairRequest: fileContent.handleFileContentRepairRequest, handleFolderAccessDenied: access.handleFolderAccessDenied, handleFolderAccessGrant: access.handleFolderAccessGrant, handleFolderAccessRequest: access.handleFolderAccessRequest, helloResponseAtRef, importKeysRef, pendingSharesRef, rememberFolderPeer: peerActions.rememberFolderPeer, scheduleFolderSync: folderSync.scheduleFolderSync, selectedFileId, setCurrentFolderId, setDetailFileId, setExpandedPreviewOpen, setFolderKeys, setFolderPanelFolderId, setFolderPanelOpen, setNotice, setPendingShares, setSelectedFileId, setSnapshot, snapshotRef })
   envelopeHandlerRef.current = envelope.handleEnvelope
   const folderActions = createFolderActions({ announceFolderChange: folderSync.announceFolderChange, clearFolderSyncTimer: folderSync.clearFolderSyncTimer, currentFolder, currentFolderId, currentFolderKey, ensureFolderFilesStored: fileContent.ensureFolderFilesStored, folderAccessModes, folderKeysRef, folderPanelFolder, folderPanelFolderId, folders, networkRef, scheduleFolderSync: folderSync.scheduleFolderSync, setBusy, setCurrentFolderId, setDeleteRequest, setDetailFileId, setExpandedPreviewOpen, setFolderKeys, setFolderNameDraft, setFolderPanelFolderId, setFolderPanelOpen, setNotice, setProfileOpen, setSelectedFileId, setSettings, setSettingsOpen, setSnapshot, settings, shareProfile, snapshot, snapshotRef, syncSignaturesRef })

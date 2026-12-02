@@ -106,7 +106,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
     acceptLinkedShare, announceSharedFolders, autoImportCidsRef, autoImportFolderShare, autoImportInFlightRef, autoImportLinkedShare,
     browserSortMode, browserSortModeKey, browserViewMode, browserViewModeKey, canResolveFileContent, clearFolderSyncTimer, currentFolder,
     currentFolderId, detailFileId, ensureFileContent, expandedPreviewOpen, fileContentCache, fileContentCacheRef, fileDataUrls,
-    fileContentFailuresRef, fileShareKeys, fileShareKeysRef, files, folderAccessModes, folderAccessModesRef, folderKeys, folderKeysRef, folderPeers, folders,
+    fileContentFailuresRef, fileShareKeys, fileShareKeysRef, files, folderAccessModes, folderAccessModesRef, folderKeys, folderPeers, folders,
     handlePreviewKey, importKeys, importKeysRef, isPendingShareAlreadyImported, joinedRooms, markPendingShareImported,
     network, networkRef, networkMode, pendingShares, pendingSharesRef, preloadFileContent, preloadFolderContents,
     previewFiles, profileOpen, requestFolderAccess, scheduleFolderSync, selectedFile, selectedFileId, selectedPreviewFile,
@@ -123,9 +123,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
   // would never notice a later share update landing under the same folder.
   const autoPreloadedShareFolderKeysRef = useRef<Set<string>>(new Set())
 
-  useEffect(() => { snapshotRef.current = snapshot }, [snapshot])
   useEffect(() => { folderAccessModesRef.current = folderAccessModes }, [folderAccessModes])
-  useEffect(() => { folderKeysRef.current = folderKeys }, [folderKeys])
   useEffect(() => { fileShareKeysRef.current = fileShareKeys }, [fileShareKeys])
   useEffect(() => { fileContentCacheRef.current = fileContentCache }, [fileContentCache])
   useEffect(() => { importKeysRef.current = importKeys }, [importKeys])
@@ -160,7 +158,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
     return () => { cancelled = true }
   }, [])
   useEffect(() => {
-    if (persistSnapshot(snapshot)) return
+    if (persistSnapshot(snapshotRef.current)) return
     if (persistFailureNoticeShownRef.current) return
     persistFailureNoticeShownRef.current = true
     setNotice({ tone: 'error', text: 'ローカル保存に失敗しました(ブラウザの保存容量が上限に達しています)。古いサイトデータの削除やファイルのバックアップを検討してください。' })

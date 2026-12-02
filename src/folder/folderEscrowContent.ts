@@ -1,7 +1,7 @@
+import { compareStrings } from '../storage/crdt.js'
 import type { FileRecord } from '../storage/domain.js'
-import type { EscrowTransport, EscrowClient } from '../escrow/client'
-import { decryptBlob, deriveEscrowKeys, sha256 } from '../escrow/crypto'
-import { headHash, verifyHead } from '../escrow/head'
+import { decryptBlob, deriveEscrowKeys, headHash, sha256, verifyHead } from '@tik-choco/mistvault'
+import type { EscrowClient, EscrowTransport } from '@tik-choco/mistvault'
 import {
   contentIdentity,
   newPackNonce,
@@ -79,9 +79,11 @@ export async function reconstructContent(
 export interface PackSession {
   client: Pick<EscrowClient, 'fetchLatest' | 'getHead' | 'put' | 'saveCheckpoint'>
   transport: EscrowTransport
+  /** The transport pins all requests in this session to this provider. */
+  provider?: string
   assertProvider(): void
-  /** Called for every slot this session newly uploaded. */
-  onPack?(pack: PackEntry): void
+  /** Record a pack that the pinned provider accepted or served. */
+  onPack?(pack: PackEntry): void | Promise<void>
   /** Awaited before a pack PUT is first sent: the slot may exist later even if no ACK ever arrives. */
   onUpload?(upload: PendingUpload): void | Promise<void>
 }
@@ -98,12 +100,13 @@ async function ensurePack(
 ): Promise<PackEntry> {
   const nonce = newPackNonce()
   const input = packInput(root, key, digest, nonce)
-  await session.onUpload?.({ digest, length: bytes.length, nonce, at: Date.now() })
+  const holders = session.provider ? { holders: [session.provider] } : {}
+  await session.onUpload?.({ digest, length: bytes.length, nonce, at: Date.now(), ...(session.provider && { provider: session.provider }) })
   for (let attempt = 0; attempt < 3; attempt++) {
     session.assertProvider()
     const latest = await session.client.fetchLatest(PACK_APP, input)
     if (latest) {
-      const pack = { digest, length: bytes.length, head: latest.head, nonce }
+      const pack = { digest, length: bytes.length, head: latest.head, nonce, ...holders }
       if (
         latest.head.seq !== 1 ||
         latest.head.parent !== null ||
@@ -113,10 +116,10 @@ async function ensurePack(
         (await sha256(latest.plaintext)) !== digest
       )
         throw new Error('Immutable pack was changed')
+      await session.onPack?.(pack)
       const ack = await session.client.put(latest.head)
       session.assertProvider()
       if (ack.type === 'ack') {
-        session.onPack?.(pack)
         return pack
       }
       if (ack.type === 'error') throw new Error(ack.code + ': ' + ack.message)
@@ -129,8 +132,8 @@ async function ensurePack(
       })
       session.assertProvider()
       if (ack.type === 'ack') {
-        const pack = { digest, length: bytes.length, head: ack.head, nonce }
-        session.onPack?.(pack)
+        const pack = { digest, length: bytes.length, head: ack.head, nonce, ...holders }
+        await session.onPack?.(pack)
         return pack
       }
       if (ack.type === 'error') throw new Error(ack.code + ': ' + ack.message)
@@ -150,7 +153,13 @@ async function stored(session: PackSession, pack: PackEntry): Promise<boolean> {
   session.assertProvider()
   const head = await session.client.getHead(pack.head.slot)
   session.assertProvider()
-  return !!head && (await headHash(head)) === (await headHash(pack.head))
+  if (!head || (await headHash(head)) !== (await headHash(pack.head))) return false
+  if (session.provider) {
+    const observed = { ...pack, holders: addHolder(pack.holders, session.provider) }
+    await session.onPack?.(observed)
+    pack.holders = observed.holders
+  }
+  return true
 }
 export async function buildContentPacks(
   session: PackSession,
@@ -175,7 +184,7 @@ export async function buildContentPacks(
   }
   for (const file of files
     .filter((f) => !f.deletedAt)
-    .sort((a, b) => contentIdentity(a).localeCompare(contentIdentity(b)))) {
+    .sort((a, b) => compareStrings(contentIdentity(a), contentIdentity(b)))) {
     const old = previous?.contents.find(
       (c) => c.fileId === file.id && c.checksum === file.checksum && c.size === file.size,
     )
@@ -224,7 +233,7 @@ export async function buildContentPacks(
   let admittedBytes = 0
   for (const { entry, file } of entries
     .filter((e) => e.file)
-    .sort((a, b) => a.file!.size - b.file!.size || a.file!.id.localeCompare(b.file!.id))) {
+    .sort((a, b) => a.file!.size - b.file!.size || compareStrings(a.file!.id, b.file!.id))) {
     if (Math.ceil((admittedBytes + file!.size) / PACK_BYTES) > free) {
       omit(entry, 'capacity')
       continue
@@ -253,7 +262,7 @@ export async function buildContentPacks(
   }
   await flush()
   const contents = entries.filter((e) => !e.file || admitted.has(e.entry)).map((e) => e.entry)
-  const result = [...packs.values()].sort((a, b) => a.digest.localeCompare(b.digest))
+  const result = [...packs.values()].sort((a, b) => compareStrings(a.digest, b.digest))
   await verifyReferencedPacks(session, root, key, result, contents, files, readFile)
   return { contents, packs: result, ...(omitted.length ? { omitted } : {}) }
 }
@@ -298,8 +307,7 @@ export async function verifyReferencedPacks(
     }
     if ((await sha256(exact)) === pack.digest) {
       const restored = await ensurePack(session, root, key, pack.digest, exact)
-      pack.head = restored.head
-      pack.nonce = restored.nonce
+      packs[packs.indexOf(pack)] = restored
       session.assertProvider()
       continue
     }
@@ -339,7 +347,7 @@ export async function verifyReferencedPacks(
         }
     packs.splice(packs.indexOf(pack), 1)
     if (!packs.includes(next)) packs.push(next)
-    packs.sort((a, b) => a.digest.localeCompare(b.digest))
+    packs.sort((a, b) => compareStrings(a.digest, b.digest))
   }
 }
 
@@ -355,7 +363,7 @@ export function trimLivePacks(
   const kept = new Set<string>(),
     keptEntries = new Set<ContentEntry>()
   const omitted = [...(checkpoint.omitted ?? [])]
-  for (const entry of [...checkpoint.contents].sort((a, b) => a.size - b.size || a.fileId.localeCompare(b.fileId))) {
+  for (const entry of [...checkpoint.contents].sort((a, b) => a.size - b.size || compareStrings(a.fileId, b.fileId))) {
     const digests = new Set(entry.segments.map((s) => s.packDigest))
     if (kept.size + [...digests].filter((d) => !kept.has(d)).length > max) {
       omitted.push({ fileId: entry.fileId, checksum: entry.checksum, size: entry.size, reason: 'capacity' })
@@ -375,9 +383,24 @@ export const PACK_GC_GRACE_MS = 24 * 60 * 60 * 1000
 /** Clock skew alone cannot expire a grace period: entries must also be this many manifests old. */
 export const PACK_GC_MIN_GENERATIONS = 3
 const order = (a: RetiredPack, b: RetiredPack) =>
-  a.digest.localeCompare(b.digest) || a.head.slot.localeCompare(b.head.slot)
+  compareStrings(a.digest, b.digest) || compareStrings(a.head.slot, b.head.slot)
 export const providerCanDelete = (client: Pick<EscrowClient, 'providers'>) =>
   [...client.providers.values()].some((p) => p.features?.includes('delete'))
+const addHolder = (holders: string[] = [], provider: string) => [...new Set([...holders, provider])].sort()
+export const deleteHolders = (pack: RetiredPack) =>
+  pack.deleteProvider ? addHolder(pack.holders, pack.deleteProvider) : pack.holders ?? []
+export const deleteReceiptKey = (pack: Pick<RetiredPack, 'head'>, provider: string) => JSON.stringify([pack.head.slot, provider])
+
+/** Only a receipt for this exact head at this particular holder discharges its obligation. */
+export function pendingDeletion(pack: RetiredPack, receipts: ReadonlyMap<string, string>, fallback?: string): RetiredPack[] {
+  const recorded = deleteHolders(pack)
+  const holders = recorded.length || !fallback ? recorded : [fallback]
+  const pending = holders.filter(id => receipts.get(deleteReceiptKey(pack, id)) !== pack.head.sig)
+  if (pending.length === holders.length) return [pack]
+  if (!pending.length) return []
+  const { deleteProvider: _legacyTarget, ...descriptor } = pack
+  return [{ ...descriptor, holders: pending }]
+}
 
 /**
  * The retired/deleting lists of the manifest being parented on, united with entries this writer
@@ -416,7 +439,7 @@ export const UPLOAD_INTENT_GENERATIONS = 2
  * wall-clock time plays no part.
  */
 export async function reconcileUploads(
-  session: Pick<PackSession, 'assertProvider'> & { client: Pick<EscrowClient, 'getHead'> },
+  session: Pick<PackSession, 'assertProvider'> & { provider: string; client: Pick<EscrowClient, 'getHead'> },
   root: string,
   key: string,
   uploads: Iterable<PendingUpload>,
@@ -447,8 +470,9 @@ export async function reconcileUploads(
       head.seq === 1 && head.parent === null && head.schema === PACK_APP && head.comp === 'none' &&
       head.size === upload.length + 28 &&
       (await verifyHead(head, { slot: keys.slot, writer: keys.writer, maxBlob: PACK_BYTES + 28 }))
-    )
-      candidates.push({ digest: upload.digest, length: upload.length, head, nonce: upload.nonce })
+    ) {
+      candidates.push({ digest: upload.digest, length: upload.length, head, nonce: upload.nonce, holders: [session.provider] })
+    }
   }
   return { candidates, keep }
 }
@@ -473,18 +497,27 @@ export function planPackGc(input: {
   now: number
   seq: number
   canDelete: boolean
+  deleteProvider?: string
 }): GcPlan {
   const referenced = new Set([...input.packs, ...(input.previous?.packs ?? [])].map(packSlot))
   const retired = new Map<string, RetiredPack>(),
     deleting = new Map<string, RetiredPack>(),
     moved: RetiredPack[] = []
-  for (const pack of input.deleting) if (!referenced.has(packSlot(pack))) deleting.set(packSlot(pack), pack)
+  for (const pack of input.deleting) {
+    if (referenced.has(packSlot(pack))) continue
+    // Commit a target for legacy entries before attempting their first DELETE with this writer.
+    const entry = !deleteHolders(pack).length && input.canDelete && input.deleteProvider
+      ? { ...pack, holders: [input.deleteProvider] } : pack
+    deleting.set(packSlot(pack), entry)
+    if (entry !== pack) moved.push(entry)
+  }
   for (const pack of input.retired) {
     const slot = packSlot(pack)
     if (referenced.has(slot) || deleting.has(slot)) continue
     const entry = { ...pack, seq: pack.seq ?? input.seq }
     const old = input.now - entry.since >= PACK_GC_GRACE_MS && input.seq - entry.seq >= PACK_GC_MIN_GENERATIONS
     if (input.canDelete && old) {
+      if (input.deleteProvider) entry.holders = addHolder(entry.holders, input.deleteProvider)
       deleting.set(slot, entry)
       moved.push(entry)
     } else retired.set(slot, entry)
@@ -498,6 +531,7 @@ export function planPackGc(input: {
       seq: input.seq,
       head: pack.head,
       ...(pack.nonce !== undefined && { nonce: pack.nonce }),
+      ...(pack.holders && { holders: pack.holders }),
     })
   }
   const slots = new Set([...referenced, ...retired.keys(), ...deleting.keys()])
@@ -506,44 +540,48 @@ export function planPackGc(input: {
 }
 
 /**
- * Delete committed `deleting` slots. An absent slot counts as deleted (restart after the delete but
- * before a manifest dropped the entry); anything else keeps the entry for a later retry.
- * Returns the entries that remain.
+ * A GET may see an empty slot after an inconclusive DELETE removed only the reachable copy.
+ * Retry the signed, idempotent DELETE until the client confirms its recorded holders.
  */
 export async function sweepDeleting(
   session: Pick<PackSession, 'assertProvider'> & {
     client: Pick<EscrowClient, 'providers' | 'getHead' | 'deleteSlot'>
+    confirmedDeletes?: Map<string, string>
   },
   root: string,
   key: string,
   entries: RetiredPack[],
+  committed?: ReadonlySet<string>,
 ): Promise<RetiredPack[]> {
-  const remaining: RetiredPack[] = []
   const canDelete = providerCanDelete(session.client)
-  const one = async (pack: RetiredPack): Promise<boolean> => {
+  const [provider] = session.client.providers.keys()
+  const receipts = session.confirmedDeletes ?? new Map<string, string>()
+  const one = async (pack: RetiredPack): Promise<void> => {
     session.assertProvider()
     try {
-      const current = await session.client.getHead(packSlot(pack))
+      const holders = deleteHolders(pack)
+      if (!provider || (holders.length && (session.client.providers.size !== 1 || !holders.includes(provider)))) return
+      const slot = packSlot(pack)
+      const current = await session.client.getHead(slot)
       session.assertProvider()
-      if (!current) return true
-      if (canDelete && (await headHash(current)) === (await headHash(pack.head))) {
-        const result = await session.client.deleteSlot(PACK_APP, packInput(root, key, pack.digest, pack.nonce), pack.head)
-        session.assertProvider()
-        if (result.type === 'deleted') return true
-      }
+      const receipt = deleteReceiptKey(pack, provider)
+      if (!current && receipts.get(receipt) === pack.head.sig) return
+      receipts.delete(receipt)
+      // Entries recovered only from an older manifest must be committed again before a DELETE.
+      if (committed && !committed.has(slot)) return
+      if (!canDelete || (current && (await headHash(current)) !== (await headHash(pack.head)))) return
+      const result = await session.client.deleteSlot(PACK_APP, packInput(root, key, pack.digest, pack.nonce), pack.head)
+      session.assertProvider()
+      if (result.type === 'deleted') receipts.set(receipt, pack.head.sig)
     } catch {
       session.assertProvider()
     }
-    return false
   }
   // A few requests at a time: a full budget means up to a thousand slots to release.
   for (let i = 0; i < entries.length; i += SWEEP_CONCURRENCY) {
     const chunk = entries.slice(i, i + SWEEP_CONCURRENCY)
-    const done = await Promise.all(chunk.map(one))
-    chunk.forEach((pack, j) => {
-      if (!done[j]) remaining.push(pack)
-    })
+    await Promise.all(chunk.map(one))
   }
-  return remaining
+  return entries.flatMap(pack => pendingDeletion(pack, receipts, provider))
 }
 const SWEEP_CONCURRENCY = 8

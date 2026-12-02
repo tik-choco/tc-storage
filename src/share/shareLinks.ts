@@ -5,6 +5,8 @@ import { isEd25519DidKey } from '../crypto/didIdentity.js'
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
 import { folderKeyHash } from '../crypto/folderKeyProof.js'
 import { removeFolderRouteFromUrl } from '../folder/folderRoute.js'
+import { customEscrowRoomError } from '../escrow/appRooms.js'
+import { escrowMessages } from '../escrow/i18n.js'
 import type { ShareProfile } from '../p2p/p2p.js'
 
 type ShareKind = 'folder-share' | 'file-share'
@@ -35,7 +37,12 @@ export type LinkedShare = {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
+export function validFolderShareRoom(folder: FolderRecord): boolean {
+  return folder.escrow?.mode !== 'custom' || !customEscrowRoomError(folder.escrow.room, [])
+}
+
 export function makeFolderShareUrl(folder: FolderRecord, roomId: string, senderProfile: ShareProfile, ownerNodeId: string, folderKey: string, accessMode: FolderAccessMode = 'approval'): string {
+  if (!validFolderShareRoom(folder)) throw new Error(escrowMessages().invalidRoom)
   if (!isEd25519DidKey(ownerNodeId)) throw new Error('フォルダー共有URLには署名用DIDが必要です')
   const trimmedKey = folderKey.trim()
   if (!trimmedKey) throw new Error('フォルダー共有URLにはフォルダーキーの検証情報が必要です')

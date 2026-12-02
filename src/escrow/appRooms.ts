@@ -6,6 +6,6 @@ export function escrowAppRooms(roomIds: readonly string[], folders: readonly Fol
 }
 
 export function customEscrowRoomError(room: string, appRooms: readonly string[]): 'invalidRoom' | 'roomCollision' | undefined {
-  if (!/^[A-Za-z0-9_./:-]{1,96}$/.test(room)) return 'invalidRoom'
+  if (room === 'off' || !/^[A-Za-z0-9_./:-]{1,96}$/.test(room)) return 'invalidRoom'
   if (appRooms.includes(room)) return 'roomCollision'
 }

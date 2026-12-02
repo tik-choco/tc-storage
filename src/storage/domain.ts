@@ -319,7 +319,7 @@ function stampAll<T extends { fieldVersions?: Record<string, VersionStamp>; upda
   return { ...record, fieldVersions }
 }
 
-function compareSortOrder(a: { sortOrder?: number; createdAt: string }, b: { sortOrder?: number; createdAt: string }): number {
+export function compareSortOrder(a: { sortOrder?: number; createdAt: string }, b: { sortOrder?: number; createdAt: string }): number {
   const left = Number.isFinite(a.sortOrder) ? a.sortOrder as number : 0
   const right = Number.isFinite(b.sortOrder) ? b.sortOrder as number : 0
   return left - right
