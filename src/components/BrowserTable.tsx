@@ -1,10 +1,24 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { CheckSquare, Download, FolderOpen, FolderPlus, Info, QrCode, Share2, Trash2, Upload, X } from 'lucide-preact'
 import { pendingShareKey, type BrowserDragItem } from '../app/appTypes.js'
 import { emptySelectionActions } from '../app/appSelectionActions.js'
 import { DropOverlay } from './BrowserDropOverlay.js'
 import { FileRow, FolderRow, NewFolderRow, PendingFolderShareRow } from './BrowserRows.js'
 import type { BrowserTableProps } from './BrowserTableTypes.js'
 import { FileTile, FolderTile, NewFolderTile, PendingFolderShareTile } from './BrowserTiles.js'
+import { ContextMenu, type ContextMenuItem } from './ContextMenu.js'
+
+type BrowserMenuTarget =
+  | { type: 'item'; item: BrowserDragItem; anchor: HTMLElement }
+  | { type: 'pending'; key: string }
+  | { type: 'background' }
+
+type BrowserMenu = {
+  position: { clientX: number; clientY: number }
+  target: BrowserMenuTarget
+  folderId: string | null
+  viewMode: BrowserTableProps['viewMode']
+}
 
 type Marquee = {
   additive: boolean
@@ -32,9 +46,11 @@ export function FileTable(props: BrowserTableProps) {
   const pendingLongPressRef = useRef<PendingLongPress | null>(null)
   const suppressClickRef = useRef(false)
   const [marquee, setMarquee] = useState<Marquee | null>(null)
+  const [contextMenu, setContextMenu] = useState<BrowserMenu | null>(null)
   const marqueeStyle = marquee ? marqueeRect(marquee, tableRef.current) : null
   selectionRef.current = selection
   useEffect(() => () => cancelPendingLongPress(), [])
+  useLayoutEffect(() => setContextMenu(null), [props.currentFolderId, props.viewMode])
   const tableProps = {
     ref: tableRef,
     onClickCapture: (event: MouseEvent) => {
@@ -43,10 +59,7 @@ export function FileTable(props: BrowserTableProps) {
       event.stopPropagation()
       suppressClickRef.current = false
     },
-    onContextMenu: (event: MouseEvent) => {
-      if (!marqueeRef.current && !suppressClickRef.current) return
-      event.preventDefault()
-    },
+    onContextMenu: openContextMenu,
     onPointerCancel: (event: PointerEvent) => { cancelPendingLongPress(); finishMarquee(event) },
     onPointerDown: (event: PointerEvent) => beginPointerSelection(event),
     onPointerMove: (event: PointerEvent) => {
@@ -56,21 +69,17 @@ export function FileTable(props: BrowserTableProps) {
     onPointerUp: (event: PointerEvent) => { cancelPendingLongPress(); finishMarquee(event) },
   }
 
-  if (props.viewMode === 'grid') {
-    return (
-      <div {...tableProps} class={`table table-grid drop-zone ${marquee ? 'marquee-active' : ''} ${props.dragActive ? 'drag-active' : ''} ${isCurrentDropTarget ? 'drop-target' : ''}`} role="list" aria-label="Files and folders" onDragEnter={props.onDrag} onDragOver={props.onDrag} onDragLeave={props.onDrag} onDrop={props.onDrop}>
-        {props.dragActive ? <DropOverlay folder={props.currentFolder} /> : null}
-        {marqueeStyle ? <div class="selection-marquee" style={marqueeStyle} /> : null}
-        {props.folderNameDraft !== null ? <NewFolderTile name={props.folderNameDraft} onCancel={props.onCancelCreateFolder} onChange={props.onFolderNameDraft} onConfirm={props.onConfirmCreateFolder} /> : null}
-        {props.pendingFolderShares.map((share) => <PendingFolderShareTile busy={Boolean(share.cid) && props.busy === `import-${share.cid}`} progress={props.shareImportProgress[pendingShareKey(share)]} share={share} onCancelShare={props.onCancelPendingShare} key={pendingShareKey(share)} />)}
-        {props.folderRows.map((folder) => <FolderTile selected={selection.isItemSelected({ type: 'folder', id: folder.id })} selectionActive={selection.selectedCount > 0} dragItem={props.dragItem} dropTargetFolderId={props.dropTargetFolderId} folder={folder} files={props.files} fileDataUrls={props.fileDataUrls} reorderTarget={props.reorderTarget} shareBusy={props.busy === 'share'} onDeleteFolder={props.onDeleteFolder} onDownloadFolder={props.onDownloadFolder} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onSelectFolder={props.onSelectFolder} onSelectItem={selection.toggleItemSelection} onShareFolder={props.onShareFolder} onShowFolderDetails={props.onShowFolderDetails} key={folder.id} />)}
-        {props.fileRows.map((file) => <FileTile selected={selection.isItemSelected({ type: 'file', id: file.id })} selectionActive={selection.selectedCount > 0} busy={props.busy === `file-share-${file.id}`} dataUrl={props.fileDataUrls[file.id]} dragItem={props.dragItem} file={file} progress={props.fileLoadProgress[file.id]} reorderTarget={props.reorderTarget} onDeleteFile={props.onDeleteFile} onDownloadFile={props.onDownloadFile} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onOpenFile={props.onOpenFile} onPreloadFile={props.onPreloadFile} onSelectItem={selection.toggleItemSelection} onShareFile={props.onShareFile} onShowFileDetails={props.onShowFileDetails} key={file.id} />)}
-        {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <div class="empty-row tile-empty">No files or folders</div> : null}
-      </div>
-    )
-  }
-
-  return (
+  const table = props.viewMode === 'grid' ? (
+    <div {...tableProps} class={`table table-grid drop-zone ${marquee ? 'marquee-active' : ''} ${props.dragActive ? 'drag-active' : ''} ${isCurrentDropTarget ? 'drop-target' : ''}`} role="list" aria-label="Files and folders" onDragEnter={props.onDrag} onDragOver={props.onDrag} onDragLeave={props.onDrag} onDrop={props.onDrop}>
+      {props.dragActive ? <DropOverlay folder={props.currentFolder} /> : null}
+      {marqueeStyle ? <div class="selection-marquee" style={marqueeStyle} /> : null}
+      {props.folderNameDraft !== null ? <NewFolderTile name={props.folderNameDraft} onCancel={props.onCancelCreateFolder} onChange={props.onFolderNameDraft} onConfirm={props.onConfirmCreateFolder} /> : null}
+      {props.pendingFolderShares.map((share) => <PendingFolderShareTile busy={Boolean(share.cid) && props.busy === `import-${share.cid}`} progress={props.shareImportProgress[pendingShareKey(share)]} share={share} onCancelShare={props.onCancelPendingShare} key={pendingShareKey(share)} />)}
+      {props.folderRows.map((folder) => <FolderTile selected={selection.isItemSelected({ type: 'folder', id: folder.id })} selectionActive={selection.selectedCount > 0} dragItem={props.dragItem} dropTargetFolderId={props.dropTargetFolderId} folder={folder} files={props.files} fileDataUrls={props.fileDataUrls} reorderTarget={props.reorderTarget} shareBusy={props.busy === 'share'} onDeleteFolder={props.onDeleteFolder} onDownloadFolder={props.onDownloadFolder} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onSelectFolder={props.onSelectFolder} onSelectItem={selection.toggleItemSelection} onShareFolder={props.onShareFolder} onShowFolderDetails={props.onShowFolderDetails} key={folder.id} />)}
+      {props.fileRows.map((file) => <FileTile selected={selection.isItemSelected({ type: 'file', id: file.id })} selectionActive={selection.selectedCount > 0} busy={props.busy === `file-share-${file.id}`} dataUrl={props.fileDataUrls[file.id]} dragItem={props.dragItem} file={file} progress={props.fileLoadProgress[file.id]} reorderTarget={props.reorderTarget} onDeleteFile={props.onDeleteFile} onDownloadFile={props.onDownloadFile} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onOpenFile={props.onOpenFile} onPreloadFile={props.onPreloadFile} onSelectItem={selection.toggleItemSelection} onShareFile={props.onShareFile} onShowFileDetails={props.onShowFileDetails} key={file.id} />)}
+      {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <div class="empty-row tile-empty">No files or folders</div> : null}
+    </div>
+  ) : (
     <div {...tableProps} class={`table drop-zone ${marquee ? 'marquee-active' : ''} ${props.dragActive ? 'drag-active' : ''} ${isCurrentDropTarget ? 'drop-target' : ''}`} role="table" aria-label="Files and folders" onDragEnter={props.onDrag} onDragOver={props.onDrag} onDragLeave={props.onDrag} onDrop={props.onDrop}>
       {props.dragActive ? <DropOverlay folder={props.currentFolder} /> : null}
       {marqueeStyle ? <div class="selection-marquee" style={marqueeStyle} /> : null}
@@ -89,6 +98,104 @@ export function FileTable(props: BrowserTableProps) {
       {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <div class="empty-row">No files or folders</div> : null}
     </div>
   )
+
+  const menuItems = contextMenu && contextMenu.folderId === props.currentFolderId && contextMenu.viewMode === props.viewMode
+    ? getContextMenuItems(contextMenu.target)
+    : []
+
+  return (
+    <>
+      {table}
+      {contextMenu && menuItems.length > 0 ? <ContextMenu position={contextMenu.position} items={menuItems} onClose={() => setContextMenu(null)} /> : null}
+    </>
+  )
+
+  function openContextMenu(event: MouseEvent): void {
+    if (marqueeRef.current || suppressClickRef.current || pendingLongPressRef.current) {
+      event.preventDefault()
+      return
+    }
+    const element = event.target
+    if (event.shiftKey || !(element instanceof Element) || element.closest('input,textarea,select,[contenteditable]')) {
+      setContextMenu(null)
+      return
+    }
+    event.preventDefault()
+    let target: BrowserMenuTarget = { type: 'background' }
+    const anchor = element.closest<HTMLElement>('[data-select-type][data-select-id]')
+    const type = anchor?.dataset.selectType
+    const id = anchor?.dataset.selectId
+    const pending = element.closest<HTMLElement>('[data-pending-share-key]')
+    if (anchor && id && (type === 'file' || type === 'folder')) {
+      const item: BrowserDragItem = { type, id }
+      if (!selection.isItemSelected(item)) selection.setSelection([item])
+      target = { type: 'item', item, anchor }
+    } else if (pending?.dataset.pendingShareKey) {
+      target = { type: 'pending', key: pending.dataset.pendingShareKey }
+    }
+    setContextMenu({
+      position: { clientX: event.clientX, clientY: event.clientY },
+      target,
+      folderId: props.currentFolderId,
+      viewMode: props.viewMode,
+    })
+  }
+
+  function getContextMenuItems(target: BrowserMenuTarget): ContextMenuItem[] {
+    if (target.type === 'item') {
+      const { item, anchor } = target
+      if (selection.isItemSelected(item) && selection.selectedCount > 1) {
+        return [
+          { label: `${selection.selectedCount} items selected`, disabled: true, onSelect: () => {} },
+          { label: 'Send', icon: <QrCode size={16} />, disabled: !selection.canHandoff, onSelect: selection.handoffSelection },
+          { label: 'Delete selected', icon: <Trash2 size={16} />, danger: true, onSelect: selection.requestDeleteSelection },
+          { label: 'Clear selection', icon: <X size={16} />, onSelect: selection.clearSelection },
+        ]
+      }
+      if (item.type === 'file') {
+        const file = props.fileRows.find((row) => row.id === item.id)
+        if (!file) return []
+        return [
+          { label: 'Open', icon: <FolderOpen size={16} />, onSelect: () => props.onOpenFile(file) },
+          { label: 'Download', icon: <Download size={16} />, onSelect: () => props.onDownloadFile(file) },
+          { label: 'Share', icon: <Share2 size={16} />, disabled: props.busy === `file-share-${file.id}`, onSelect: () => props.onShareFile(file) },
+          { label: 'Details', icon: <Info size={16} />, onSelect: () => props.onShowFileDetails(file, anchor) },
+          { separator: true },
+          { label: 'Delete', icon: <Trash2 size={16} />, danger: true, onSelect: () => props.onDeleteFile(file) },
+        ]
+      }
+      const folder = props.folderRows.find((row) => row.id === item.id)
+      if (!folder) return []
+      return [
+        { label: 'Open', icon: <FolderOpen size={16} />, onSelect: () => props.onSelectFolder(folder.id) },
+        { label: 'Download as ZIP', icon: <Download size={16} />, onSelect: () => props.onDownloadFolder(folder) },
+        { label: 'Share', icon: <Share2 size={16} />, disabled: props.busy === 'share', onSelect: () => props.onShareFolder(folder, anchor) },
+        { label: 'Details', icon: <Info size={16} />, onSelect: () => props.onShowFolderDetails(folder, anchor) },
+        { separator: true },
+        { label: 'Delete', icon: <Trash2 size={16} />, danger: true, onSelect: () => props.onDeleteFolder(folder) },
+      ]
+    }
+    if (target.type === 'pending') {
+      const share = props.pendingFolderShares.find((row) => pendingShareKey(row) === target.key)
+      if (!share) return []
+      return [
+        { label: 'Cancel pending share', icon: <X size={16} />, danger: true, disabled: Boolean(share.cid) && props.busy === `import-${share.cid}`, onSelect: () => props.onCancelPendingShare(share) },
+      ]
+    }
+    const folder = props.currentFolder
+    const items: ContextMenuItem[] = [
+      { label: 'New folder', icon: <FolderPlus size={16} />, disabled: !props.onCreateFolder || Boolean(props.currentFolderId && !folder), onSelect: () => props.onCreateFolder?.() },
+      { label: 'Upload files', icon: <Upload size={16} />, disabled: !props.onRequestUpload || !folder || props.busy === 'upload', onSelect: () => props.onRequestUpload?.() },
+      { label: selection.allVisibleSelected ? 'Deselect all' : 'Select all', icon: <CheckSquare size={16} />, disabled: !props.selection || props.fileRows.length + props.folderRows.length === 0, onSelect: selection.toggleSelectAllVisible },
+    ]
+    if (folder) items.push(
+      { separator: true },
+      { label: 'Folder details', icon: <Info size={16} />, disabled: !props.onOpenFolderPanel, onSelect: () => props.onOpenFolderPanel?.() },
+      { label: 'Share folder', icon: <Share2 size={16} />, disabled: !props.onOpenFolderSharePanel || props.busy === 'share', onSelect: () => props.onOpenFolderSharePanel?.() },
+      { label: 'Download folder as ZIP', icon: <Download size={16} />, onSelect: () => props.onDownloadFolder(folder) },
+    )
+    return items
+  }
 
   function beginPointerSelection(event: PointerEvent): void {
     if (event.pointerType === 'touch' || event.pointerType === 'pen') {

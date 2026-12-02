@@ -1,7 +1,7 @@
 import { Check, Download, FileText, Folder, Info, Lock, Share2, ShieldCheck, Trash2, Video, X } from 'lucide-preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { selectFromPointerEvent } from '../app/appSelectionActions.js'
-import type { BrowserDragItem, BrowserReorderTarget, PendingShare, ProgressStatus, ShareImportProgress } from '../app/appTypes.js'
+import { pendingShareKey, type BrowserDragItem, type BrowserReorderTarget, type PendingShare, type ProgressStatus, type ShareImportProgress } from '../app/appTypes.js'
 import { isImageFile, isMediaFile, isVideoFile, shouldPreloadVisibleThumbnail } from '../app/appUtils.js'
 import { isShareImportActive } from '../app/shareImportProgress.js'
 import { filesInFolder, formatBytes, type FileRecord, type FolderRecord } from '../storage/domain.js'
@@ -131,7 +131,7 @@ export function PendingFolderShareTile(props: {
   const detailLabel = props.share.cid ? '共有待ち' : props.share.accessGranted ? '承認済み' : 'リクエスト中'
 
   return (
-    <div class={`tile-card pending-folder-tile ${active ? 'share-receiving' : ''}`} role="listitem">
+    <div class={`tile-card pending-folder-tile ${active ? 'share-receiving' : ''}`} data-pending-share-key={pendingShareKey(props.share)} role="listitem">
       <div class="tile-open pending-folder-open">
         <span class="tile-icon">
           <Folder size={34} class={`folder-stroke blue ${active ? 'folder-receiving-icon' : ''}`} />

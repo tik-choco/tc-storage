@@ -1,5 +1,6 @@
 import { sha256Hex } from '../crypto/crypto.js'
 import { bytesToBase64 } from '../crypto/cryptoEncoding.js'
+import { dataUrlToBytes } from '../util/zip.js'
 import { makeFileFromDataUrl, type FileRecord } from './domain.js'
 
 export async function readBrowserFile(file: File, folderId: string, now: string, nodeId: string): Promise<FileRecord> {
@@ -18,12 +19,15 @@ export async function readBrowserFile(file: File, folderId: string, now: string,
   })
 }
 
+// Long enough for the browser to start reading the blob; revoking immediately can cancel the download.
+const objectUrlRevokeDelayMs = 60_000
+
 export function downloadFile(file: FileRecord): void {
   if (!file.dataUrl) throw new Error(`${file.name} の本文がローカルにありません`)
-  const link = document.createElement('a')
-  link.href = file.dataUrl
-  link.download = file.name
-  link.click()
+  // Navigating an <a download> to a large data: URL fails in Chromium (~2MB URL cap), so always go through a Blob.
+  const mimeType = file.mimeType || 'application/octet-stream'
+  const bytes = dataUrlToBytes(file.dataUrl)
+  downloadBlob(new Blob([bytes as BlobPart], { type: mimeType }), file.name)
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {
@@ -31,8 +35,15 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   const link = document.createElement('a')
   link.href = url
   link.download = fileName
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  link.rel = 'noopener'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), objectUrlRevokeDelayMs)
+  }
 }
 
 export function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {

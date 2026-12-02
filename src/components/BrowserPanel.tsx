@@ -93,7 +93,7 @@ export function BrowserPanel(props: {
           {props.onReceiveHandoff ? <button type="button" onClick={props.onReceiveHandoff}><Download size={16} />{handoffText().receive}</button> : null}
         </div>
         <BrowserToolbar busy={props.busy} currentFolder={props.currentFolder} currentFolderId={props.currentFolderId} currentPath={currentPath} dropTargetFolderId={props.dropTargetFolderId} query={props.query} selection={selection} sortMode={props.sortMode} viewMode={props.viewMode} onCreateFolder={props.onCreateFolder} onDownloadFolder={props.onDownloadFolder} onMoveTargetDragLeave={props.onMoveTargetDragLeave} onMoveTargetDragOver={props.onMoveTargetDragOver} onMoveTargetDrop={props.onMoveTargetDrop} onOpenFolderPanel={props.onOpenFolderPanel} onOpenFolderSharePanel={props.onOpenFolderSharePanel} onQuery={props.onQuery} onSelectFolder={props.onSelectFolder} onSortMode={props.onSortMode} onUpload={() => fileInputRef.current?.click()} onViewMode={props.onViewMode} />
-        <FileTable {...props} selection={selection} />
+        <FileTable {...props} selection={selection} onRequestUpload={() => fileInputRef.current?.click()} />
       </section>
     </>
   )

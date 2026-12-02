@@ -1,6 +1,6 @@
 import { Check, Download, FileText, Folder, Info, Lock, Share2, ShieldCheck, Trash2, X } from 'lucide-preact'
 import { selectFromPointerEvent } from '../app/appSelectionActions.js'
-import type { BrowserDragItem, BrowserReorderTarget, PendingShare, ProgressStatus, ShareImportProgress } from '../app/appTypes.js'
+import { pendingShareKey, type BrowserDragItem, type BrowserReorderTarget, type PendingShare, type ProgressStatus, type ShareImportProgress } from '../app/appTypes.js'
 import { isShareImportActive } from '../app/shareImportProgress.js'
 import { filesInFolder, formatBytes, type FileRecord, type FolderRecord } from '../storage/domain.js'
 import { dateLabel } from '../util/format.js'
@@ -126,7 +126,7 @@ export function PendingFolderShareRow(props: {
   const detailLabel = props.share.cid ? '共有待ち' : props.share.accessGranted ? '承認済み' : 'リクエスト中'
 
   return (
-    <div class={`table-row pending-folder-row ${active ? 'share-receiving' : ''}`} role="row">
+    <div class={`table-row pending-folder-row ${active ? 'share-receiving' : ''}`} data-pending-share-key={pendingShareKey(props.share)} role="row">
       <span class="selection-cell" />
       <div class="name-cell">
         <Folder size={20} class={`folder-stroke blue ${active ? 'folder-receiving-icon' : ''}`} />
