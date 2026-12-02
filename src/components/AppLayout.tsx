@@ -9,6 +9,7 @@ import { ProfilePanel, SettingsPanel } from './SettingsPanels.js'
 import { Sidebar } from './Sidebar.js'
 import { TopSummary } from './TopSummary.js'
 import { QuickHandoffPanel } from './QuickHandoffPanel.js'
+import { DeviceSavePanel } from './DeviceSavePanel.js'
 
 interface AppLayoutProps {
   controller: AppController
@@ -122,6 +123,15 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           onSaveProfileName={c.saveOnboardingProfileName}
           onClose={c.closeOnboarding}
         />
+      ) : null}
+      {c.deviceSaves.entries[0] ? (
+        <div class="floating-popover-layer device-save-layer">
+          <div class="floating-popover confirm-popover centered-popover" role="dialog" aria-modal="true" aria-label="Save to device">
+            <div class="floating-popover-content">
+              <DeviceSavePanel key={c.deviceSaves.entries[0].id} entry={c.deviceSaves.entries[0]} count={c.deviceSaves.entries.length} onRemove={c.deviceSaves.remove} />
+            </div>
+          </div>
+        </div>
       ) : null}
       {c.quickHandoff.view ? <QuickHandoffPanel handoff={c.quickHandoff} /> : null}
     </main>

@@ -8,6 +8,7 @@ import { scanQr } from '../qr/qrScanner.js'
 import { formatBytes } from '../storage/domain.js'
 import { ShareQrCode } from './ShareQrCode.js'
 import { copyToClipboard } from '../util/clipboard.js'
+import { DeviceSavePanel } from './DeviceSavePanel.js'
 
 function clock(seconds: number) {
   const n = Math.max(0, Math.ceil(seconds))
@@ -56,6 +57,7 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
   const allowUnload = useRef(false)
   const state = view.state
   const phase = state?.phase
+  const deviceSaves = handoff.deviceSaves.entries
   const terminal = isHandoffTerminal(phase)
   const active = !terminal && (Boolean(state) || view.preparing)
   const showInput = view.mode === 'receive' && !view.closing && (!state || (terminal && phase !== 'done')) && !view.preparing
@@ -74,6 +76,7 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
   }
   const requestClose = () => {
     if (view.closing || (active && !window.confirm(t.cancelConfirm))) return
+    if (deviceSaves.length && !window.confirm(t.discardSaves)) return
     allowUnload.current = true
     void (onClose ?? handoff.close)()
   }
@@ -132,13 +135,13 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
   // The browser may terminate a page without allowing its asynchronous disk
   // cleanup to finish. Warn about leaving while there is an active transfer.
   useEffect(() => {
-    if (!active || view.closing) return
+    if ((!active && !deviceSaves.length) || view.closing) return
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (!allowUnload.current) { event.preventDefault(); event.returnValue = '' }
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [active, view.closing])
+  }, [active, view.closing, deviceSaves.length])
   const status = view.preparing ? (view.mode === 'receive' ? t.connecting : t.preparing) : phase === 'confirm' ? (view.mode === 'send' ? t.confirmSend : t.confirmReceive) : phase ? t[phase] : undefined
   const connected = view.mode === 'send' && (phase === 'confirm' || progress)
   const remaining = clock(((view.expiresAt ?? now) - now) / 1000)
@@ -166,13 +169,15 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
         {phase === 'done' ? <div class="quick-handoff-success" role="status">
           <CheckCircle2 size={52} strokeWidth={1.6} aria-hidden="true" />
           <h2>{view.mode === 'receive' ? t.doneReceive : t.doneSend}</h2>
-          {guest ? <p>{t.guestDone}</p> : null}
-          {view.mode === 'receive' && view.strategy !== 'picker' ? <p>{t.downloaded}</p> : null}
+          {guest && !view.deviceShare ? <p>{t.guestDone}</p> : null}
+          {view.mode === 'receive' && view.strategy !== 'picker' && !view.deviceShare ? <p>{t.downloaded}</p> : null}
         </div> : status ? <div class={'quick-handoff-status' + (phase === 'expired' ? ' expired' : '')} role="status" aria-live="polite">
           {!terminal && (view.preparing || phase === 'connecting' || phase === 'waiting' || phase === 'choosing' || phase === 'verifying') ? <LoaderCircle class="quick-handoff-spinner" size={18} aria-hidden="true" /> : null}
           {connected && phase !== 'confirm' ? <span class="quick-handoff-connected"><Check size={16} aria-hidden="true" />{t.connected}</span> : null}
           <span>{status}</span>
         </div> : null}
+        {phase === 'done' && deviceSaves[0] ? <DeviceSavePanel key={deviceSaves[0].id} entry={deviceSaves[0]} count={deviceSaves.length} onRemove={handoff.deviceSaves.remove} /> : null}
+        {handoff.deviceSaves.cleanupFailed ? <p class="quick-handoff-error" role="alert">{t.cleanupError}</p> : null}
         {friendly ? <p class="quick-handoff-error" role="alert">{friendly}</p> : null}
         {phase === 'expired' ? <p class="quick-handoff-muted">{t.expiredHint}</p> : null}
         {phase === 'expired' && view.mode === 'send' ? <button type="button" class="primary" onClick={handoff.restartSend}>{t.newQr}</button> : null}
@@ -215,7 +220,7 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
             <button type="submit" disabled={!paste.trim()}>{t.connect}</button>
           </form>
         </> : null}
-        <button type="button" class={phase === 'done' ? 'primary' : ''} disabled={view.closing} onClick={active ? requestCancel : requestClose}>{active ? t.cancel : t.close}</button>
+        <button type="button" class={phase === 'done' && !deviceSaves.length ? 'primary' : ''} disabled={view.closing} onClick={active ? requestCancel : requestClose}>{active ? t.cancel : t.close}</button>
       </div>
     </section>
   )

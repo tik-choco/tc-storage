@@ -1,4 +1,4 @@
-import { downloadBlob } from '../storage/fileIO.js'
+import { saveBlob, type DeviceSaveBatch, type DeviceSaveRequest } from '../storage/fileIO.js'
 import type { FileInfo } from './protocol.js'
 import type { HandoffSink } from './session.js'
 
@@ -15,6 +15,13 @@ type PickerWindow = Window & {
 }
 type Writer = { write(bytes: Uint8Array<ArrayBuffer>): Promise<void>; close(): Promise<void>; abort(): Promise<void> }
 export type SaveStrategy = 'picker' | 'opfs' | 'memory'
+type OnDeviceSaveReady = (batch: DeviceSaveBatch) => void
+
+function publishDeviceSaves(requests: DeviceSaveRequest[], onDeviceSaveReady?: OnDeviceSaveReady, release?: () => Promise<void>): void {
+  if (!requests.length) return
+  if (!onDeviceSaveReady) throw new Error('Device save UI unavailable')
+  onDeviceSaveReady({ requests, release })
+}
 
 export function availableSaveStrategy(files: readonly FileInfo[]): SaveStrategy {
   const w = window as PickerWindow
@@ -120,7 +127,7 @@ async function pickerSink(files: FileInfo[]): Promise<HandoffSink> {
   }
 }
 
-async function opfsSink(files: FileInfo[], signal?: AbortSignal): Promise<HandoffSink> {
+async function opfsSink(files: FileInfo[], signal?: AbortSignal, onDeviceSaveReady?: OnDeviceSaveReady): Promise<HandoffSink> {
   const root = await navigator.storage.getDirectory()
   signal?.throwIfAborted()
   const name = TEMP_PREFIX + Date.now() + '-' + crypto.randomUUID()
@@ -132,9 +139,8 @@ async function opfsSink(files: FileInfo[], signal?: AbortSignal): Promise<Handof
   catch (error) { unlock(); throw error }
   const handles: FileSystemFileHandle[] = []
   let writer: Writer | undefined
-  let removed = false
-  const remove = async () => {
-    if (removed) return
+  let removing: Promise<void> | undefined
+  const remove = () => removing ??= (async () => {
     try {
       for (let attempt = 0; ; attempt++) {
         try { await root.removeEntry(name, { recursive: true }); break }
@@ -144,9 +150,12 @@ async function opfsSink(files: FileInfo[], signal?: AbortSignal): Promise<Handof
           await new Promise(resolve => setTimeout(resolve, 50))
         }
       }
-      removed = true; handles.length = 0
+      handles.length = 0
     } finally { unlock() }
-  }
+  })().catch(error => {
+    removing = undefined // A later abort may retry a failed removal.
+    throw error
+  })
   return {
     async begin(file) {
       const handle = await dir.getFileHandle(String(file), { create: true })
@@ -156,17 +165,27 @@ async function opfsSink(files: FileInfo[], signal?: AbortSignal): Promise<Handof
     async write(_file, bytes) { await writer!.write(bytes) },
     async end() { await writer!.close(); writer = undefined },
     async finish(signal) {
+      const requests: DeviceSaveRequest[] = []
+      let retained = false
       try {
         // File is a disk-backed Blob; never call arrayBuffer() on it.
         for (const [i, handle] of handles.entries()) {
           signal?.throwIfAborted()
           const file = await handle.getFile()
           signal?.throwIfAborted()
-          downloadBlob(file, safeName(files[i].name))
+          const result = await saveBlob(file, safeName(files[i].name), { mimeType: files[i].mime, deferShare: true })
+          if (result.status === 'needs-tap') requests.push(result.request)
         }
         // Let browser navigation consume the object URLs before removal.
         await new Promise(resolve => setTimeout(resolve, 100))
-      } finally { await remove() }
+        signal?.throwIfAborted()
+        // A prepared File can still refer to the OPFS bytes. Transfer cleanup
+        // ownership to the save UI until all queued files are handled.
+        if (requests.length) {
+          publishDeviceSaves(requests, onDeviceSaveReady, remove)
+          retained = true
+        }
+      } finally { if (!retained) await remove() }
     },
     async abort() { try { await writer?.abort() } finally { writer = undefined; await remove() } },
   }
@@ -182,28 +201,36 @@ async function holdTempLock(name: string): Promise<() => void> {
   return unlock
 }
 
-function memorySink(files: FileInfo[]): HandoffSink {
+function memorySink(files: FileInfo[], onDeviceSaveReady?: OnDeviceSaveReady): HandoffSink {
   if (files.reduce((sum, file) => sum + file.size, 0) > MEMORY_LIMIT) throw new Error('Disk access unavailable: memory downloads are limited to 200 MiB')
   const chunks: Uint8Array<ArrayBuffer>[][] = []
   return {
     async begin(file) { chunks[file] = [] },
     async write(file, bytes) { chunks[file].push(bytes) },
     async end() {},
-    async finish() {
-      try { files.forEach((file, i) => downloadBlob(new Blob(chunks[i], { type: file.mime }), safeName(file.name))) }
-      finally { chunks.length = 0 }
+    async finish(signal) {
+      const requests: DeviceSaveRequest[] = []
+      try {
+        for (const [i, file] of files.entries()) {
+          signal?.throwIfAborted()
+          const result = await saveBlob(new Blob(chunks[i], { type: file.mime }), safeName(file.name), { deferShare: true })
+          if (result.status === 'needs-tap') requests.push(result.request)
+        }
+        signal?.throwIfAborted()
+        publishDeviceSaves(requests, onDeviceSaveReady)
+      } finally { chunks.length = 0 }
     },
     async abort() { chunks.length = 0 },
   }
 }
 
-export async function makeHandoffSink(files: FileInfo[], strategy = availableSaveStrategy(files), signal?: AbortSignal): Promise<HandoffSink> {
+export async function makeHandoffSink(files: FileInfo[], strategy = availableSaveStrategy(files), signal?: AbortSignal, onDeviceSaveReady?: OnDeviceSaveReady): Promise<HandoffSink> {
   signal?.throwIfAborted()
   try {
     if (strategy === 'picker') return serialize(await pickerSink(files))
-    if (strategy === 'opfs') return serialize(await opfsSink(files, signal))
+    if (strategy === 'opfs') return serialize(await opfsSink(files, signal, onDeviceSaveReady))
   } catch (error) { throw diskError(error) }
-  return serialize(memorySink(files))
+  return serialize(memorySink(files, onDeviceSaveReady))
 }
 
 /** Never sweep ordinary mist storage or a recent transfer in another tab. */

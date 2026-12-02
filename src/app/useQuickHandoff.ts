@@ -6,6 +6,7 @@ import { MAX_FILES, MAX_TOTAL } from '../handoff/protocol.js'
 import { sourceFromFile, startReceiver, startSender, type HandoffSession, type HandoffSource, type HandoffState, type HandoffTransport } from '../handoff/session.js'
 import { makeHandoffSink, sweepHandoffTemps, type SaveStrategy } from '../handoff/sink.js'
 import { createHandoffTransport, type IdentityProvider } from '../handoff/transport.js'
+import { useDeviceSaveQueue } from '../hooks/useDeviceSaveQueue.js'
 
 export type QuickHandoffView = {
   mode: 'send' | 'receive'
@@ -17,6 +18,7 @@ export type QuickHandoffView = {
   hint?: string
   error?: string
   strategy?: SaveStrategy
+  deviceShare?: boolean
 }
 export type HandoffTransportFactory = (identity: IdentityProvider, options: { guest?: boolean }) => HandoffTransport
 
@@ -68,6 +70,7 @@ export function useQuickHandoff(options: {
   const latest = useRef(options)
   latest.current = options
   const [view, setView] = useState<QuickHandoffView | null>(options.guest ? { mode: 'receive', preparing: true } : null)
+  const deviceSaves = useDeviceSaveQueue()
   const session = useRef<HandoffSession>()
   const preparation = useRef<AbortController>()
   const retainedSources = useRef<HandoffSource[]>()
@@ -89,6 +92,7 @@ export function useQuickHandoff(options: {
       } : current)
       if (state.phase !== 'waiting' && state.phase !== 'connecting') url = undefined
       if (terminal && state.phase !== 'expired') retainedSources.current = undefined
+      if (terminal && state.phase !== 'done') void deviceSaves.clear()
     }
   }
   function stop(notify = true) {
@@ -97,7 +101,7 @@ export function useQuickHandoff(options: {
     const active = session.current
     active?.cancel(notify); session.current = undefined
     retainedSources.current = undefined
-    return active?.finished
+    return Promise.all([active?.finished, deviceSaves.clear()])
   }
   async function close() {
     const done = stop()
@@ -170,8 +174,14 @@ export function useQuickHandoff(options: {
     }
   }
   function accept(strategy: SaveStrategy) {
+    const token = generation.current
     setView(current => current && { ...current, strategy })
-    void session.current?.accept((files, signal) => makeHandoffSink(files, strategy, signal), { waitForSinkCleanup: strategy !== 'picker' })
+    void session.current?.accept((files, signal) => makeHandoffSink(files, strategy, signal, batch => {
+      signal.throwIfAborted()
+      if (generation.current !== token) throw new DOMException('Transfer cancelled', 'AbortError')
+      deviceSaves.enqueue(batch)
+      setView(current => current && { ...current, deviceShare: true })
+    }), { waitForSinkCleanup: strategy !== 'picker' })
   }
   useEffect(() => {
     const capture = () => { const fragment = takeHandoffFragment(); if (fragment) startReceive(fragment) }
@@ -191,7 +201,7 @@ export function useQuickHandoff(options: {
       void stop(false)
     }
   }, [])
-  return { view, close, openReceive, openSend, sendStored, sendLocal, startReceive, restartSend, accept, cancel: () => {
+  return { view, deviceSaves, close, openReceive, openSend, sendStored, sendLocal, startReceive, restartSend, accept, cancel: () => {
     if (preparation.current) { void stop(); setView({ mode: 'send', state: { phase: 'cancelled', files: [], bytes: 0, total: 0, completedFiles: 0 } }) }
     else if (session.current) session.current.cancel()
     else void close()

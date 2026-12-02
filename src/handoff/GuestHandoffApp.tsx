@@ -26,7 +26,7 @@ export function GuestHandoffApp({ initialLink, transport }: { initialLink: () =>
     document.title = t.guestTitle
   }, [])
   const closeTab = async () => {
-    if (handoff.view?.state?.phase !== 'done') await handoff.close()
+    if (handoff.view?.state?.phase !== 'done' || handoff.deviceSaves.entries.length) await handoff.close()
     setCloseHint(true)
     window.close()
   }
@@ -43,7 +43,7 @@ export function GuestHandoffApp({ initialLink, transport }: { initialLink: () =>
           <button type="button" onClick={() => window.close()}>{t.close}</button>
         </section>}
       {closeHint && handoff.view ? <p role="status" class="guest-handoff-info">{t.tabClose}</p> : null}
-      {(!handoff.view || (!handoff.view.state && !handoff.view.preparing) || ['done', 'failed', 'expired', 'cancelled'].includes(handoff.view.state?.phase ?? '') || handoff.view.error) ?
+      {!handoff.deviceSaves.entries.length && (!handoff.view || (!handoff.view.state && !handoff.view.preparing) || ['done', 'failed', 'expired', 'cancelled'].includes(handoff.view.state?.phase ?? '') || handoff.view.error) ?
         <a class="guest-handoff-open-app" href={root} onClick={event => {
           if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) leaveGuestHandoffEntry()
         }}>{t.openApp}</a> : null}

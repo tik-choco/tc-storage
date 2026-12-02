@@ -10,6 +10,25 @@
   background: var(--overlay);
 }
 
+.device-save-layer {
+  z-index: 70;
+  background: var(--overlay);
+}
+
+.device-save-panel {
+  min-width: 0;
+}
+
+.device-save-name {
+  overflow-wrap: anywhere;
+}
+
+.device-save-panel .confirm-actions .primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
 .floating-popover.quick-handoff {
   width: min(480px, calc(100vw - 24px));
   border-radius: var(--radius-lg);

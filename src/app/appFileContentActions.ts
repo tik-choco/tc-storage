@@ -4,7 +4,7 @@ import { descendantFolderIds } from './appHelpers.js'
 import { stampFilePatch } from '../storage/crdt.js'
 import { activeFiles, activeFolders, canApplyFileCid, fileContentIdentity, sameFileContent, stripFileContent, type FileRecord, type FolderBundle, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
-import { downloadBlob, downloadFile } from '../storage/fileIO.js'
+import { downloadFile, saveBlob, type DeviceSaveBatch, type SaveResult } from '../storage/fileIO.js'
 import { compareZipFiles, makeFolderZipLayout, safeDownloadName, zipFilePath } from '../folder/folderZip.js'
 import { folderKeyHash } from '../crypto/folderKeyProof.js'
 import { loadEncryptedFileFromMist, loadEncryptedFolderFromMist, loadMistModule, saveEncryptedFileToMist } from '../storage/mistStorage.js'
@@ -53,6 +53,7 @@ interface FileContentOptions {
   loadEncryptedFile?: LoadEncryptedFile
   loadEncryptedFolder?: LoadEncryptedFolder
   networkRef?: MutableRef<MistShare>
+  onDeviceSaveReady?: (batch: DeviceSaveBatch) => void
   saveEncryptedFile?: SaveEncryptedFile
   startDownloadProgress: (file: DownloadTarget, cached: boolean) => number
   startFileLoadProgress: (file: FileRecord) => string
@@ -65,7 +66,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     failDownloadProgress, failFileLoadProgress, fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef,
     fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, finishDownloadProgress, finishFileLoadProgress, folderKeysRef,
     loadEncryptedFile = loadEncryptedFileFromMist, loadEncryptedFolder = loadEncryptedFolderFromMist,
-    networkRef, saveEncryptedFile = saveEncryptedFileToMist, setFileContentCache, setNotice, setSnapshot, settingsRef,
+    networkRef, onDeviceSaveReady, saveEncryptedFile = saveEncryptedFileToMist, setFileContentCache, setNotice, setSnapshot, settingsRef,
     snapshotRef, startDownloadProgress, startFileLoadProgress, updateDownloadProgress,
   } = options
 
@@ -544,11 +545,18 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     throw new Error(`${file.name} の本文CIDがフォルダー共有データに含まれていません`)
   }
 
+  function handleSaveResult(result: SaveResult): void {
+    if (result.status === 'needs-tap') {
+      if (!onDeviceSaveReady) throw new Error('Device save UI unavailable')
+      onDeviceSaveReady({ requests: [result.request] })
+    }
+  }
+
   async function downloadStoredFile(file: FileRecord): Promise<void> {
     const progressRequestId = startDownloadProgress(file, Boolean(file.dataUrl ?? fileContentCacheRef.current[fileContentIdentity(file)] ?? fileContentCacheRef.current[file.id]))
     try {
       const fileWithContent = await ensureFileContent(file, { trackProgress: true })
-      downloadFile(fileWithContent)
+      handleSaveResult(await downloadFile(fileWithContent))
       finishDownloadProgress(file, progressRequestId)
     } catch (error) {
       failDownloadProgress(progressRequestId)
@@ -578,9 +586,10 @@ export function createFileContentActions(options: FileContentOptions): FileConte
         updateDownloadProgress(target, 8 + ((index + 1) / Math.max(filesForDownload.length, 1)) * 76, progressRequestId, 'Preparing ZIP')
       }
       updateDownloadProgress(target, 90, progressRequestId, 'Building ZIP')
-      downloadBlob(createZipBlob(entries), target.name)
+      const result = await saveBlob(createZipBlob(entries), target.name)
+      handleSaveResult(result)
       finishDownloadProgress(target, progressRequestId)
-      setNotice({ tone: 'success', text: `${folder.name} をZIPでダウンロードしました` })
+      if (result.status === 'saved') setNotice({ tone: 'success', text: `${folder.name} をZIPでダウンロードしました` })
     } catch (error) {
       failDownloadProgress(progressRequestId)
       setNotice({ tone: 'error', text: describeError(error, 'フォルダーをダウンロードできませんでした') })

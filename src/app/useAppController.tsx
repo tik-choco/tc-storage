@@ -38,6 +38,7 @@ import { useAppControllerState } from './useAppControllerState.js'
 import { useAppEffects } from './useAppEffects.js'
 import { useProfileAvatarPicker } from '../hooks/useProfileAvatarPicker.js'
 import { useTransferProgress } from '../hooks/useTransferProgress.js'
+import { useDeviceSaveQueue } from '../hooks/useDeviceSaveQueue.js'
 import { useVaultLinkSettings } from '../vault/link.js'
 import { useHandoffIdentity, useQuickHandoff } from './useQuickHandoff.js'
 
@@ -55,6 +56,7 @@ export function useAppController() {
     popoverPositions, setPopoverPositions, shareImportProgress, setShareImportProgress, snapshotLoadedFromStorage,
   } = useAppControllerState()
   const transfer = useTransferProgress()
+  const deviceSaves = useDeviceSaveQueue()
 
   const folders = useMemo(() => activeFolders(snapshot), [snapshot])
   const files = useMemo(() => activeFiles(snapshot), [snapshot])
@@ -118,7 +120,7 @@ export function useAppController() {
   const { setSnapshot, setFolderKeys } = useWorkspaceSetters(snapshotRef, writeSnapshot, folderKeysRef, writeFolderKeys)
 
   const peerActions = createPeerActions({ setFolderPeers, settingsRef })
-  const fileContent = createFileContentActions({ ...transfer, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
+  const fileContent = createFileContentActions({ ...transfer, onDeviceSaveReady: deviceSaves.enqueue, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
   const escrow = useFolderEscrow({ snapshot, folderKeys, pendingShares, roomIds, nodeId: settings.nodeId, connected: network.state.mode === 'mistlib', setSnapshot, ensureFileContent: fileContent.ensureFileContent })
   useWorkspaceVault({ snapshotRef, folderKeysRef, fileContentCacheRef, setFileContentCache, setSnapshot, setFolderKeys,
     ensureFileContent: fileContent.ensureFileContent, hasPinnedFileContent: fileContent.hasPinnedFileContent, roomIds, nodeId: settings.nodeId })
@@ -353,6 +355,7 @@ export function useAppController() {
 
   return {
     quickHandoff,
+    deviceSaves,
     avatarUrl,
     beginCreateFolder: folderActions.beginCreateFolder,
     beginItemDrag: dragDrop.beginItemDrag,

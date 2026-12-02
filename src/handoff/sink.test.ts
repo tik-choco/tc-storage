@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeHandoffSink, MEMORY_LIMIT, sweepHandoffTemps } from './sink.js'
+import type { DeviceSaveBatch, SaveResult } from '../storage/fileIO.js'
 
-const download = vi.hoisted(() => vi.fn())
-vi.mock('../storage/fileIO.js', () => ({ downloadBlob: download }))
+const download = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<SaveResult> => ({ status: 'saved' })))
+vi.mock('../storage/fileIO.js', () => ({ saveBlob: download }))
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 const info = [{ name: 'first.bin', size: 3, mime: 'application/octet-stream' }, { name: 'second.bin', size: 2, mime: '' }]
 const notFound = () => new DOMException('Not found', 'NotFoundError')
@@ -108,6 +109,38 @@ describe('handoff disk sinks', () => {
     await expect(sink.finish()).rejects.toThrow(/cancelled/)
     expect(download).not.toHaveBeenCalled()
   })
+  it.each(['opfs', 'memory'] as const)('publishes all ready-to-save files without waiting for a tap (%s)', async strategy => {
+    const { dir } = fakeDirectory()
+    const root = { getDirectoryHandle: vi.fn(async () => dir), removeEntry: vi.fn(async () => {}) }
+    vi.stubGlobal('navigator', { storage: { getDirectory: async () => root } })
+    const batches: DeviceSaveBatch[] = []
+    const share = vi.fn(async (): Promise<SaveResult> => ({ status: 'saved' }))
+    download.mockImplementation(async (_blob, name) => ({ status: 'needs-tap', request: { fileName: String(name), save: share } }))
+    const sink = await makeHandoffSink(info, strategy, undefined, batch => batches.push(batch))
+    try {
+      await sink.begin(0)
+      await sink.write(0, Uint8Array.of(1, 2, 3))
+      await sink.end(0)
+      await sink.begin(1)
+      await sink.write(1, Uint8Array.of(4, 5))
+      await sink.end(1)
+      await sink.finish()
+      expect(batches).toHaveLength(1)
+      expect(batches[0].requests.map(request => request.fileName)).toEqual(['first.bin', 'second.bin'])
+      expect(download).toHaveBeenCalledWith(expect.any(Blob), 'first.bin', expect.objectContaining({ deferShare: true }))
+      expect(root.removeEntry).not.toHaveBeenCalled()
+      expect(share).not.toHaveBeenCalled()
+      await batches[0].requests[0].save()
+      expect(root.removeEntry).not.toHaveBeenCalled()
+      // The UI releases the batch only after every file has been saved or discarded.
+      await batches[0].release?.()
+      expect(root.removeEntry).toHaveBeenCalledTimes(strategy === 'opfs' ? 1 : 0)
+    } finally {
+      await sink.abort()
+      download.mockImplementation(async () => ({ status: 'saved' }))
+    }
+    expect(root.removeEntry).toHaveBeenCalledTimes(strategy === 'opfs' ? 1 : 0)
+  })
 })
 
 
@@ -121,6 +154,22 @@ it('removes OPFS data even if the browser download fails after verification', as
   await expect(sink.finish()).rejects.toThrow(/Disk write failure/)
   await sink.abort()
   expect(root.removeEntry).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^tc-handoff-temp-/), { recursive: true })
+})
+
+it('allows abort to retry OPFS cleanup after a removal failure', async () => {
+  const { dir } = fakeDirectory()
+  const removeEntry = vi.fn(async () => {})
+    .mockRejectedValueOnce(new Error('busy'))
+    .mockRejectedValueOnce(new Error('still busy'))
+  const root = { getDirectoryHandle: vi.fn(async () => dir), removeEntry }
+  vi.stubGlobal('navigator', { storage: { getDirectory: async () => root } })
+  const sink = await makeHandoffSink([info[0]], 'opfs')
+  await sink.begin(0)
+  await sink.write(0, Uint8Array.of(1, 2, 3))
+  await sink.end(0)
+  await expect(sink.finish()).rejects.toThrow(/Disk write failure/)
+  await sink.abort()
+  expect(removeEntry).toHaveBeenCalledTimes(3)
 })
 
 it('does not create an OPFS directory when cancelled during storage capability resolution', async () => {
