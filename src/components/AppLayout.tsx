@@ -49,6 +49,9 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           folderNameDraft={c.folderNameDraft}
           folderRows={c.folderRows}
           pendingFolderShares={c.pendingFolderShares}
+          folderFetchState={c.folderFetchState}
+          onOpenNetworkSettings={() => c.openSettings()}
+          onRetryFolderFetch={c.retryFolderFetch}
           files={c.files}
           query={c.query}
           reorderTarget={c.reorderTarget}

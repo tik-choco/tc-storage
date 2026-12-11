@@ -265,3 +265,42 @@
   color: var(--text-subtle);
   text-align: center;
 }
+
+.folder-fetch-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.folder-fetch-state strong {
+  color: var(--text);
+}
+
+.folder-fetch-state p {
+  max-width: 460px;
+  margin: 0;
+  line-height: 1.6;
+}
+
+.folder-fetch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.folder-fetch-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-fetch-icon.spinning {
+  animation: folder-fetch-spin 1s linear infinite;
+}
+
+@keyframes folder-fetch-spin {
+  to { transform: rotate(360deg); }
+}

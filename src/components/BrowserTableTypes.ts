@@ -1,5 +1,6 @@
 import type { BrowserDragItem, BrowserReorderTarget, BrowserViewMode, PendingShare, ProgressStatus, ShareImportProgress } from '../app/appTypes.js'
 import type { SelectionActions } from '../app/appSelectionActions.js'
+import type { FolderFetchState } from '../app/folderFetchState.js'
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
 
 export type BrowserTableProps = {
@@ -18,9 +19,12 @@ export type BrowserTableProps = {
   selection?: SelectionActions
   files: FileRecord[]
   folderNameDraft: string | null
+  folderFetchState?: FolderFetchState | null
   shareImportProgress: Record<string, ShareImportProgress>
   viewMode: BrowserViewMode
   onCancelCreateFolder: () => void
+  onOpenNetworkSettings?: () => void
+  onRetryFolderFetch?: () => void
   onCancelPendingShare: (share: PendingShare) => void
   onConfirmCreateFolder: () => void
   onCreateFolder?: () => void

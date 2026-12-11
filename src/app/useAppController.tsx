@@ -20,6 +20,7 @@ import { createPapersBackupInboxActions, papersBackupTopic } from './appPapersBa
 import { createPeerActions } from './appPeerActions.js'
 import { createSelectionActions } from './appSelectionActions.js'
 import { createShareImportActions } from './appShareImportActions.js'
+import { deriveFolderFetchState } from './folderFetchState.js'
 import { createTownBackupInboxActions, townBackupTopic } from './appTownBackupInbox.js'
 import { createTranslationsInboxActions, translationsInboxTopic } from './appTranslationsInbox.js'
 import { createVrsns2CatalogOutboxActions } from './appVrsns2CatalogOutbox.js'
@@ -309,6 +310,28 @@ export function useAppController() {
 
   useEffect(() => setSelectedItems([]), [currentFolderId])
 
+  // An empty folder whose shared data has not arrived (offline, 0 peers, fetch failed) must not
+  // look like a genuinely empty folder.
+  const folderFetchState = deriveFolderFetchState({ folderId: currentFolder?.id ?? null, hasVisibleItems: folderRows.length + fileRows.length > 0, pendingShares, shareImportProgress, peerCount: network.state.peers.length })
+
+  function retryFolderFetch(): void {
+    const folderId = currentFolder?.id
+    if (!folderId) return
+    let started = 0
+    for (const share of pendingShares) {
+      const cid = share.cid
+      if (share.type !== 'folder-share' || share.folderId !== folderId || !cid) continue
+      if (autoImportInFlightRef.current.has(cid)) { started++; continue }
+      const linkedKey = importKeys[cid]?.trim()
+      const folderKey = folderKeys[folderId]
+      if (share.autoImport && linkedKey) void shareImport.autoImportLinkedShare(share, linkedKey, { force: true })
+      else if (folderKey) void shareImport.autoImportFolderShare(share, folderKey, { force: true })
+      else continue
+      started++
+    }
+    if (!started) setNotice({ tone: 'info', text: '共有元からの共有データを待っています。共有元がオンラインになると自動的に取得します' })
+  }
+
   function requestDownloadFile(file: typeof files[number]): void {
     if (requiresLargeDownloadConfirmation(file.size)) {
       setDownloadConfirmRequest({ type: 'file', file, size: file.size })
@@ -427,6 +450,8 @@ export function useAppController() {
     openProfile: panel.openProfile,
     openProfileAvatarImages: avatarPicker.openProfileAvatarImages,
     openSettings: panel.openSettings,
+    folderFetchState,
+    retryFolderFetch,
     patchCurrentFolder: folderActions.patchCurrentFolder,
     pendingFolderShares,
     pendingShares,

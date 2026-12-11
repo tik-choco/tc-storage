@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { BrowserDragItem, BrowserReorderTarget, BrowserSortMode, BrowserViewMode, PendingShare, ProgressStatus, ShareImportProgress } from '../app/appTypes.js'
 import { emptySelectionActions, type SelectionActions } from '../app/appSelectionActions.js'
 import { folderPath, type FileRecord, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
+import type { FolderFetchState } from '../app/folderFetchState.js'
 import { FileTable } from './BrowserTable.js'
 import { handoffText } from '../handoff/i18n.js'
 
@@ -38,6 +39,7 @@ export function BrowserPanel(props: {
   pendingFolderShares: PendingShare[]
   files: FileRecord[]
   folderNameDraft: string | null
+  folderFetchState?: FolderFetchState | null
   query: string
   sortMode: BrowserSortMode
   snapshot: StorageSnapshot
@@ -47,6 +49,8 @@ export function BrowserPanel(props: {
   onReceiveHandoff?: () => void
   onSendLocalHandoff?: () => void
   onCancelCreateFolder: () => void
+  onOpenNetworkSettings?: () => void
+  onRetryFolderFetch?: () => void
   onCancelPendingShare: (share: PendingShare) => void
   onConfirmCreateFolder: () => void
   onCreateFolder: () => void

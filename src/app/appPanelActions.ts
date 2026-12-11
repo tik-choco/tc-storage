@@ -1,4 +1,5 @@
 import { pendingShareKey, type FolderPanelMode, type Notice, type PendingShare } from './appTypes.js'
+import { clearStaleErrorNotice } from './folderFetchState.js'
 import type { SetState } from './appControllerTypes.js'
 import { copyToClipboard } from '../util/clipboard.js'
 import type { FileRecord, FolderRecord } from '../storage/domain.js'
@@ -131,6 +132,7 @@ export function createPanelActions(options: PanelOptions) {
 
   function selectFolder(folderId: string | null) {
     setCurrentFolderId(folderId)
+    setNotice(clearStaleErrorNotice)
     setFolderPanelFolderId(null)
     setFolderNameDraft(null)
     setSelectedFileId(null)

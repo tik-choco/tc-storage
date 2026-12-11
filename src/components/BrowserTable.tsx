@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { CheckSquare, Download, FolderOpen, FolderPlus, Info, QrCode, Share2, Trash2, Upload, X } from 'lucide-preact'
+import { CheckSquare, CloudOff, Download, FolderOpen, FolderPlus, Info, LoaderCircle, QrCode, RefreshCw, Settings, Share2, Trash2, Upload, X } from 'lucide-preact'
 import { pendingShareKey, type BrowserDragItem } from '../app/appTypes.js'
 import { emptySelectionActions } from '../app/appSelectionActions.js'
+import { folderFetchMessage } from '../app/folderFetchState.js'
 import { DropOverlay } from './BrowserDropOverlay.js'
 import { FileRow, FolderRow, NewFolderRow, PendingFolderShareRow } from './BrowserRows.js'
 import type { BrowserTableProps } from './BrowserTableTypes.js'
@@ -77,7 +78,7 @@ export function FileTable(props: BrowserTableProps) {
       {props.pendingFolderShares.map((share) => <PendingFolderShareTile busy={Boolean(share.cid) && props.busy === `import-${share.cid}`} progress={props.shareImportProgress[pendingShareKey(share)]} share={share} onCancelShare={props.onCancelPendingShare} key={pendingShareKey(share)} />)}
       {props.folderRows.map((folder) => <FolderTile selected={selection.isItemSelected({ type: 'folder', id: folder.id })} selectionActive={selection.selectedCount > 0} dragItem={props.dragItem} dropTargetFolderId={props.dropTargetFolderId} folder={folder} files={props.files} fileDataUrls={props.fileDataUrls} reorderTarget={props.reorderTarget} shareBusy={props.busy === 'share'} onDeleteFolder={props.onDeleteFolder} onDownloadFolder={props.onDownloadFolder} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onSelectFolder={props.onSelectFolder} onSelectItem={selection.toggleItemSelection} onShareFolder={props.onShareFolder} onShowFolderDetails={props.onShowFolderDetails} key={folder.id} />)}
       {props.fileRows.map((file) => <FileTile selected={selection.isItemSelected({ type: 'file', id: file.id })} selectionActive={selection.selectedCount > 0} busy={props.busy === `file-share-${file.id}`} dataUrl={props.fileDataUrls[file.id]} dragItem={props.dragItem} file={file} progress={props.fileLoadProgress[file.id]} reorderTarget={props.reorderTarget} onDeleteFile={props.onDeleteFile} onDownloadFile={props.onDownloadFile} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onOpenFile={props.onOpenFile} onPreloadFile={props.onPreloadFile} onSelectItem={selection.toggleItemSelection} onShareFile={props.onShareFile} onShowFileDetails={props.onShowFileDetails} key={file.id} />)}
-      {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <div class="empty-row tile-empty">No files or folders</div> : null}
+      {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <EmptyFolderState className="empty-row tile-empty" {...props} /> : null}
     </div>
   ) : (
     <div {...tableProps} class={`table drop-zone ${marquee ? 'marquee-active' : ''} ${props.dragActive ? 'drag-active' : ''} ${isCurrentDropTarget ? 'drop-target' : ''}`} role="table" aria-label="Files and folders" onDragEnter={props.onDrag} onDragOver={props.onDrag} onDragLeave={props.onDrag} onDrop={props.onDrop}>
@@ -95,7 +96,7 @@ export function FileTable(props: BrowserTableProps) {
       {props.pendingFolderShares.map((share) => <PendingFolderShareRow busy={Boolean(share.cid) && props.busy === `import-${share.cid}`} progress={props.shareImportProgress[pendingShareKey(share)]} share={share} onCancelShare={props.onCancelPendingShare} key={pendingShareKey(share)} />)}
       {props.folderRows.map((folder) => <FolderRow selected={selection.isItemSelected({ type: 'folder', id: folder.id })} dragItem={props.dragItem} dropTargetFolderId={props.dropTargetFolderId} folder={folder} files={props.files} fileDataUrls={props.fileDataUrls} reorderTarget={props.reorderTarget} shareBusy={props.busy === 'share'} onDeleteFolder={props.onDeleteFolder} onDownloadFolder={props.onDownloadFolder} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onSelectFolder={props.onSelectFolder} onSelectItem={selection.toggleItemSelection} onShareFolder={props.onShareFolder} onShowFolderDetails={props.onShowFolderDetails} key={folder.id} />)}
       {props.fileRows.map((file) => <FileRow selected={selection.isItemSelected({ type: 'file', id: file.id })} busy={props.busy === `file-share-${file.id}`} dragItem={props.dragItem} file={file} progress={props.fileLoadProgress[file.id]} reorderTarget={props.reorderTarget} onDeleteFile={props.onDeleteFile} onDownloadFile={props.onDownloadFile} onDragEnd={props.onItemDragEnd} onDragStart={props.onItemDragStart} onItemDragLeave={props.onBrowserItemDragLeave} onItemDragOver={props.onBrowserItemDragOver} onItemDrop={props.onBrowserItemDrop} onOpenFile={props.onOpenFile} onSelectItem={selection.toggleItemSelection} onShareFile={props.onShareFile} onShowFileDetails={props.onShowFileDetails} key={file.id} />)}
-      {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <div class="empty-row">No files or folders</div> : null}
+      {props.pendingFolderShares.length === 0 && props.folderRows.length === 0 && props.fileRows.length === 0 ? <EmptyFolderState className="empty-row" {...props} /> : null}
     </div>
   )
 
@@ -295,6 +296,26 @@ export function FileTable(props: BrowserTableProps) {
     suppressClickRef.current = true
     window.setTimeout(() => { suppressClickRef.current = false }, 500)
   }
+}
+
+/** A folder can look empty only because its shared data has not arrived yet; say so instead of
+ * claiming it is empty, and offer a retry and a way to the network settings. */
+function EmptyFolderState(props: BrowserTableProps & { className: string }) {
+  const state = props.folderFetchState
+  if (!state) return <div class={props.className}>No files or folders</div>
+  const message = folderFetchMessage(state)
+  const loading = state.status === 'loading'
+  return (
+    <div class={`${props.className} folder-fetch-state ${state.status}`} role="status" aria-live="polite">
+      {loading ? <LoaderCircle size={22} class="folder-fetch-icon spinning" /> : <CloudOff size={22} class="folder-fetch-icon" />}
+      <strong>{message.title}</strong>
+      <p>{message.body}</p>
+      <div class="folder-fetch-actions">
+        {!loading && state.canRetry && props.onRetryFolderFetch ? <button type="button" onClick={props.onRetryFolderFetch}><RefreshCw size={15} />再試行</button> : null}
+        {props.onOpenNetworkSettings ? <button type="button" onClick={props.onOpenNetworkSettings}><Settings size={15} />ネットワーク設定</button> : null}
+      </div>
+    </div>
+  )
 }
 
 function marqueeRect(marquee: Marquee, table: HTMLElement | null): Record<string, string> | null {

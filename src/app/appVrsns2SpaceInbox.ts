@@ -362,9 +362,11 @@ export function createVrsns2SpaceInboxActions(options: Vrsns2SpaceInboxOptions) 
     if (dirty) saveImportedSpaceState(state)
   }
 
-  /** Imports any new items from a vrsns2-space-inbox record. Safe to call repeatedly. */
-  function importFromSpaceInbox(record: SharedRecord): void {
+  /** Imports any new items from a vrsns2-space-inbox record. Safe to call repeatedly.
+   * Resolves once this record's import has finished (it never rejects). */
+  function importFromSpaceInbox(record: SharedRecord): Promise<void> {
     inFlight = inFlight.then(() => runImport(record)).catch(() => {})
+    return inFlight
   }
 
   return { importFromSpaceInbox }

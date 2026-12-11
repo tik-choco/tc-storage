@@ -211,7 +211,7 @@ test('first import creates the TC Space folder and file', async () => {
   const bytes = new TextEncoder().encode('vrm-bytes')
   const harness = createHarness(async () => ({ kind: 'resolved', bytes }))
 
-  harness.actions.importFromSpaceInbox(record([item()]))
+  await harness.actions.importFromSpaceInbox(record([item()]))
   await settle()
 
   const snapshot = harness.snapshot()
@@ -237,11 +237,11 @@ test('same id as last import is skipped (no resolve attempt)', async () => {
   })
 
   const recordValue = record([item()])
-  harness.actions.importFromSpaceInbox(recordValue)
+  await harness.actions.importFromSpaceInbox(recordValue)
   await settle()
   assert.equal(attempts, 1)
 
-  harness.actions.importFromSpaceInbox(recordValue)
+  await harness.actions.importFromSpaceInbox(recordValue)
   await settle()
   assert.equal(attempts, 1, 're-publishing the same id should not re-resolve')
 })
@@ -251,7 +251,7 @@ test('a file deleted by the user stays deleted while the cid is unchanged', asyn
   const harness = createHarness(async () => ({ kind: 'resolved', bytes }))
 
   const recordValue = record([item()])
-  harness.actions.importFromSpaceInbox(recordValue)
+  await harness.actions.importFromSpaceInbox(recordValue)
   await settle()
 
   // Simulate the user deleting the imported file.
@@ -262,7 +262,7 @@ test('a file deleted by the user stays deleted while the cid is unchanged', asyn
 
   // Re-publishing the same id is skipped, so the deletion is respected
   // (no file is resurrected).
-  harness.actions.importFromSpaceInbox(recordValue)
+  await harness.actions.importFromSpaceInbox(recordValue)
   await settle()
   assert.equal(harness.snapshot().files.filter((file) => file.name === 'My Avatar.vrm' && !file.deletedAt).length, 0)
   assert.equal(harness.snapshot().files.filter((file) => file.name === 'My Avatar.vrm').length, 1)
@@ -277,12 +277,12 @@ test('a content change (new cid) imports as a new file, leaving the old one', as
     return { kind: 'resolved', bytes: call === 1 ? firstBytes : secondBytes }
   })
 
-  harness.actions.importFromSpaceInbox(record([item()]))
+  await harness.actions.importFromSpaceInbox(record([item()]))
   await settle()
   assert.equal(call, 1)
 
   // The user edits the avatar: new cid = new id on this wire.
-  harness.actions.importFromSpaceInbox(record([item({ id: 'cid-avatar-v2', cid: 'cid-avatar-v2', name: 'My Avatar' })]))
+  await harness.actions.importFromSpaceInbox(record([item({ id: 'cid-avatar-v2', cid: 'cid-avatar-v2', name: 'My Avatar' })]))
   await settle()
 
   const snapshot = harness.snapshot()
@@ -302,12 +302,12 @@ test('a transient storage_get failure is not recorded, so it retries on the next
     return attempts === 1 ? { kind: 'transient' } : { kind: 'resolved', bytes }
   })
 
-  harness.actions.importFromSpaceInbox(record([item()]))
+  await harness.actions.importFromSpaceInbox(record([item()]))
   await settle()
   assert.equal(attempts, 1)
   assert.deepEqual(importedState(), {}, 'transient failures are not recorded')
 
-  harness.actions.importFromSpaceInbox(record([item()]))
+  await harness.actions.importFromSpaceInbox(record([item()]))
   await settle()
   assert.equal(attempts, 2, 'the same id is retried after a transient failure')
   assert.equal(harness.snapshot().files.some((file) => file.name === 'My Avatar.vrm'), true)
@@ -315,7 +315,7 @@ test('a transient storage_get failure is not recorded, so it retries on the next
 
 test('empty or malformed items are a no-op', async () => {
   const harness = createHarness(async () => ({ kind: 'resolved', bytes: new TextEncoder().encode('x') }))
-  harness.actions.importFromSpaceInbox({ cid: '', meta: { v: 1, items: [] }, updatedAt: '2026-08-05T00:00:00.000Z', from: 'tc-vrsns2' })
+  await harness.actions.importFromSpaceInbox({ cid: '', meta: { v: 1, items: [] }, updatedAt: '2026-08-05T00:00:00.000Z', from: 'tc-vrsns2' })
   await settle()
   assert.equal(harness.snapshot().folders.length, 0)
   assert.deepEqual(importedState(), {})

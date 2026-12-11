@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { folderSyncOwner, MistRuntimeBroker } from '../src/p2p/mistRuntime.js'
+import { MistEventId } from '../src/p2p/mistEvents.js'
 
 function bridge() {
   let callback: (...events: unknown[]) => void = () => {}
@@ -93,11 +94,11 @@ test('runtime recovery reacquires retained rooms and invalidates provider sessio
     events: unknown[][] = []
   broker.subscribe(owner, (...event) => events.push(event))
   await broker.acquire('escrow', owner)
-  b.emit(5, 'provider', new Uint8Array(), 'escrow')
+  b.emit(MistEventId.PeerConnected, 'provider', new Uint8Array(), 'escrow')
   broker.recover()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.deepEqual(b.joins, ['escrow', 'escrow'])
-  assert.equal(events[1][0], 6)
+  assert.equal(events[1][0], MistEventId.PeerDisconnected)
   assert.equal(events[1][1], 'provider')
   assert.equal(b.registrations, 1)
 })
@@ -122,7 +123,7 @@ test('app acquisition releases every escrow lease and errors controllers before 
   }
   await broker.acquireEscrow('overlap', discovery, collision)
   await broker.acquireEscrow('overlap', transaction, collision)
-  b.emit(5, 'escrow-only', new Uint8Array(), 'overlap')
+  b.emit(MistEventId.PeerConnected, 'escrow-only', new Uint8Array(), 'overlap')
   await broker.acquire('overlap', folderSyncOwner)
   assert.equal(errors, 2)
   assert.equal(purges, 1)
@@ -212,7 +213,7 @@ test('unavailable retirement polling purges known event peers without quarantini
   const purges: string[][] = []
   broker.subscribeAppPeerPurge(folderSyncOwner, (_, peers) => purges.push(peers))
   await broker.acquireEscrow('room', escrow, () => {})
-  b.emit(5, 'known-provider', new Uint8Array(), 'room')
+  b.emit(MistEventId.PeerConnected, 'known-provider', new Uint8Array(), 'room')
   await broker.acquire('room', folderSyncOwner)
   assert.deepEqual(purges, [['known-provider']])
   await broker.acquire('room', folderSyncOwner)
@@ -224,7 +225,7 @@ test('app cleanup preserves event-only peers on an unrelated active escrow lease
   const b = bridge(), broker = new MistRuntimeBroker(b.api), escrow = Symbol()
   await broker.acquire('app', folderSyncOwner)
   await broker.acquireEscrow('escrow', escrow, () => {})
-  b.emit(5, 'event-only-provider', new Uint8Array(), 'escrow')
+  b.emit(MistEventId.PeerConnected, 'event-only-provider', new Uint8Array(), 'escrow')
   broker.releaseOwner(folderSyncOwner)
   const purges: string[][] = []
   broker.subscribeAppPeerPurge(folderSyncOwner, (_, peers) => purges.push(peers))

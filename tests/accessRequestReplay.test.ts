@@ -158,7 +158,9 @@ test('handleFolderAccessRequest replays an approved grant on resend without re-o
   // re-encrypts the grant asynchronously (fire-and-forget inside handleFolderAccessRequest), so
   // give its microtasks a tick to settle before asserting on the broadcast.
   actions.handleFolderAccessRequest(envelope)
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  // Wait for the replayed grant itself rather than a fixed delay: the re-encryption uses
+  // WebCrypto, whose completion time varies with machine load.
+  await waitFor(() => broadcasts.length >= 2)
 
   assert.equal(getOpened(), 1, 'panel must not re-open for an already-approved request')
   assert.equal(getNoticeTexts().filter((text) => text.includes('参加リクエストがあります')).length, 1)
@@ -238,8 +240,8 @@ test('handleFolderAccessRequest re-grants silently when the requester reloads wi
   }
   actions.handleFolderAccessRequest(reloadedEnvelope)
   // The replay path re-encrypts the grant asynchronously (fire-and-forget inside
-  // handleFolderAccessRequest), so give its microtasks a tick to settle before asserting.
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  // handleFolderAccessRequest); wait for that broadcast rather than a fixed delay.
+  await waitFor(() => broadcasts.length >= 2)
 
   assert.equal(getOpened(), 1, 'panel must not re-open for a reload from an already-granted node')
   assert.equal(getNoticeTexts().filter((text) => text.includes('参加リクエストがあります')).length, 1)
@@ -274,3 +276,8 @@ test('handleFolderAccessRequest still shows a request from a different node afte
   assert.equal(getAccessRequests().length, 1)
   assert.equal(getAccessRequests()[0]?.nodeId, otherDid)
 })
+
+async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+}

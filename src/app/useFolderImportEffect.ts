@@ -15,6 +15,7 @@ import {
   shouldImportFolderRecord,
 } from '../storage/folderImport.js'
 import { describeError } from '../util/errors.js'
+import { userFacingFetchError } from '../util/fetchErrors.js'
 import { debugInfo, debugWarn } from '../util/logging.js'
 
 interface FolderImportEffectOptions {
@@ -51,7 +52,7 @@ export function useFolderImportEffect(options: FolderImportEffectOptions): void 
         })
         .catch((error) => {
           debugWarn('folder-import', 'folder-export import failed', { cid: shortLogValue(cid), error: describeError(error, 'unknown error') })
-          setNotice({ tone: 'error', text: describeError(error, 'フォルダの取り込みに失敗しました') })
+          setNotice({ tone: 'error', text: userFacingFetchError(error, 'フォルダー', 'フォルダの取り込みに失敗しました') })
         })
         .finally(() => { inFlightRef.current.delete(cid) })
     }

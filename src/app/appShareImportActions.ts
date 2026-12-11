@@ -4,6 +4,7 @@ import { mergeSnapshots } from '../storage/crdt.js'
 import type { FolderBundle, StorageSnapshot } from '../storage/domain.js'
 import { addActivity } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
+import { isRetrievalError, userFacingFetchError } from '../util/fetchErrors.js'
 import { loadEncryptedFileFromMist, loadEncryptedFolderFromMist } from '../storage/mistStorage.js'
 import type { AppSettings } from '../storage/localSettings.js'
 import { remoteFileSnapshot, remoteFolderSnapshot } from './appHelpers.js'
@@ -118,10 +119,10 @@ export function createShareImportActions(options: ShareImportOptions) {
       })
   }
 
-  async function autoImportFolderShare(share: PendingShare, passphrase: string) {
+  async function autoImportFolderShare(share: PendingShare, passphrase: string, options: { force?: boolean } = {}) {
     const cid = share.cid
     if (!cid) return
-    if (isShareFailureCoolingDown(share, passphrase)) return
+    if (!options.force && isShareFailureCoolingDown(share, passphrase)) return
     autoImportInFlightRef.current.add(cid)
     try {
       syncLog('storage_get start for folder-share', shareLogDetails(share))
@@ -143,7 +144,9 @@ export function createShareImportActions(options: ShareImportOptions) {
       publishShareImportProgress(pendingShareKey(share), makeShareImportProgress('failed'))
       rememberShareFailure(share, passphrase)
       syncWarn('storage_get failed for folder-share', { ...shareLogDetails(share), error: describeError(error, 'unknown error') })
-      setNotice({ tone: 'error', text: describeError(error, '共有フォルダーの自動同期に失敗しました') })
+      // Offline/unreachable is not a data failure: the open folder shows its own fetch state and
+      // the share stays pending for retry, so keep this notice informational and user-facing.
+      setNotice(isRetrievalError(error) ? pendingShareRetryNotice(share, error) : { tone: 'error', text: describeError(error, '共有フォルダーの自動同期に失敗しました') })
     } finally {
       autoImportInFlightRef.current.delete(cid)
     }
@@ -178,6 +181,7 @@ export function createShareImportActions(options: ShareImportOptions) {
   function pendingShareRetryNotice(share: PendingShare, error: unknown): Notice {
     const stablePeers = networkRef?.current.state.stablePeersByRoom[share.roomId]?.length ?? 0
     if (stablePeers === 0) return { tone: 'info', text: '共有データを待機中です。送り主がオンラインになったら自動的に再試行します' }
+    if (isRetrievalError(error)) return { tone: 'info', text: '共有データをまだ取得できません。共有元との通信を待って自動的に再試行します' }
     return { tone: 'info', text: `共有データをまだ取得できません（${describeError(error, '原因不明')}）。自動的に再試行します` }
   }
 
@@ -237,7 +241,7 @@ export function createShareImportActions(options: ShareImportOptions) {
       markPendingShareImported(share)
     } catch (error) {
       publishShareImportProgress(pendingShareKey(share), makeShareImportProgress('failed'))
-      setNotice({ tone: 'error', text: describeError(error, '共有を復号できませんでした') })
+      setNotice({ tone: 'error', text: userFacingFetchError(error, '共有データ', '共有を復号できませんでした') })
     } finally {
       setBusy('')
     }

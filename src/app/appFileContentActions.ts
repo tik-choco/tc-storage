@@ -4,6 +4,7 @@ import { descendantFolderIds } from './appHelpers.js'
 import { stampFilePatch } from '../storage/crdt.js'
 import { activeFiles, activeFolders, canApplyFileCid, fileContentIdentity, sameFileContent, stripFileContent, type FileRecord, type FolderBundle, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
+import { userFacingFetchError } from '../util/fetchErrors.js'
 import { downloadFile, saveBlob, type DeviceSaveBatch, type SaveResult } from '../storage/fileIO.js'
 import { compareZipFiles, makeFolderZipLayout, safeDownloadName, zipFilePath } from '../folder/folderZip.js'
 import { folderKeyHash } from '../crypto/folderKeyProof.js'
@@ -560,7 +561,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       finishDownloadProgress(file, progressRequestId)
     } catch (error) {
       failDownloadProgress(progressRequestId)
-      setNotice({ tone: 'error', text: describeError(error, 'ファイルをダウンロードできませんでした') })
+      setNotice({ tone: 'error', text: userFacingFetchError(error, 'ファイル', 'ファイルをダウンロードできませんでした') })
     }
   }
 
@@ -592,7 +593,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       if (result.status === 'saved') setNotice({ tone: 'success', text: `${folder.name} をZIPでダウンロードしました` })
     } catch (error) {
       failDownloadProgress(progressRequestId)
-      setNotice({ tone: 'error', text: describeError(error, 'フォルダーをダウンロードできませんでした') })
+      setNotice({ tone: 'error', text: userFacingFetchError(error, 'フォルダーの内容', 'フォルダーをダウンロードできませんでした') })
     }
   }
 

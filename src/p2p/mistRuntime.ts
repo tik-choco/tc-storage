@@ -180,7 +180,7 @@ export class MistRuntimeBroker {
   recover(): void {
     for (const [id, room] of this.rooms) {
       for (const peer of this.peers.get(id) ?? [])
-        for (const listener of this.listeners.values()) listener(6, peer, new Uint8Array(), id)
+        for (const listener of this.listeners.values()) listener(MistEventId.PeerDisconnected, peer, new Uint8Array(), id)
       this.peers.delete(id)
       room.joined = false
       void (room.pending ?? Promise.resolve())
