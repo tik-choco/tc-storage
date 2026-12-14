@@ -5,7 +5,11 @@ import type { ShareProfile } from '../p2p/p2p.js'
 export type Notice = {
   tone: 'info' | 'success' | 'error'
   text: string
+  /** Technical cause of a failed fetch, listed in the settings panel's diagnostics. */
+  detail?: string
 }
+
+export type FetchFailure = { at: string; detail: string }
 
 export type PendingShare = ShareEnvelope & {
   autoImport?: boolean

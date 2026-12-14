@@ -96,7 +96,7 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           onViewMode={c.setBrowserViewMode}
         />
       </section>
-      <TopSummary currentFolderName={c.currentFolder?.name ?? null} currentFolderStorageUsed={c.currentFolderStorageUsed} downloadProgress={c.downloadProgress} networkState={c.networkState} notice={c.notice} storageUsed={c.storageUsed} />
+      <TopSummary autoConnect={c.settings.autoConnect} currentFolderName={c.currentFolder?.name ?? null} currentFolderStorageUsed={c.currentFolderStorageUsed} downloadProgress={c.downloadProgress} networkState={c.networkState} notice={c.notice} storageUsed={c.storageUsed} />
       {renderFolderPanel(c)}
       {renderProfilePanel(c)}
       {renderSettingsPanel(c)}
@@ -200,7 +200,10 @@ function renderSettingsPanel(c: AppController) {
       <DraggablePopover className="settings-popover" position={c.popoverPositions.settings} onMove={(position) => c.movePopover('settings', position)}>
         <SettingsPanel
           draft={c.settingsDraft}
+          autoConnect={c.settings.autoConnect}
           joinedRooms={c.joinedRooms}
+          lastFetchFailure={c.lastFetchFailure}
+          networkState={c.networkState}
           onDraft={c.setSettingsDraft}
           onClose={() => c.setSettingsOpen(false)}
           onLeaveRoom={c.leaveJoinedRoom}

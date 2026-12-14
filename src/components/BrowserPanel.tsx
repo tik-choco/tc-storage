@@ -245,7 +245,7 @@ function BrowserToolbar(props: {
             <LayoutGrid size={17} />
           </button>
         </div>
-        <button type="button" onClick={props.onUpload} disabled={!props.currentFolder || props.busy === 'upload'} title="Upload files">
+        <button type="button" onClick={props.onUpload} disabled={!props.currentFolder || props.busy === 'upload'} title={props.currentFolder ? 'Upload files' : 'ファイルを追加するフォルダーを開いてください'}>
           <Upload size={17} />
         </button>
         <button type="button" onClick={props.onCreateFolder} disabled={Boolean(props.currentFolderId && !props.currentFolder)} title="Create folder">

@@ -1,9 +1,11 @@
 import { AlertCircle, CheckCircle2, HardDrive, Wifi } from 'lucide-preact'
+import { connectionGuide } from '../app/connectionGuide.js'
 import type { DownloadProgress, Notice } from '../app/appTypes.js'
 import { formatBytes } from '../storage/domain.js'
 import type { NetworkState } from '../p2p/p2p.js'
 
 export function TopSummary(props: {
+  autoConnect: boolean
   currentFolderName: string | null
   currentFolderStorageUsed: number
   downloadProgress: DownloadProgress | null
@@ -13,7 +15,7 @@ export function TopSummary(props: {
 }) {
   return (
     <footer class="status-bar">
-      <div class="status-network" title={props.networkState.lastEvent}>
+      <div class="status-network" title={connectionGuide(props.networkState, props.autoConnect).title}>
         <Wifi size={14} />
         <a href="https://github.com/tik-choco-lab/mistlib" target="_blank" rel="noreferrer noopener"><strong>mistlib</strong></a>
         <span>{props.networkState.peers.length} peers</span>
@@ -22,7 +24,7 @@ export function TopSummary(props: {
         {props.notice.text ? (
           <>
             {props.notice.tone === 'error' ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
-            <span>{props.notice.text}</span>
+            <span title={props.notice.text}>{props.notice.text}</span>
           </>
         ) : null}
       </div>

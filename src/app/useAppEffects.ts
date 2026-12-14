@@ -8,7 +8,7 @@ import { reconcileSharedDidIdentity } from '../crypto/sharedDidIdentity.js'
 import { createMistDidIdentityBackend } from '../storage/mistStorage.js'
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
-import { userFacingFetchError } from '../util/fetchErrors.js'
+import { fetchErrorNotice } from '../util/fetchErrors.js'
 import { debugWarn } from '../util/logging.js'
 import { saveFolderSyncPeers, type FolderSyncPeers } from '../folder/folderPeers.js'
 import { saveJoinedRooms, type JoinedRoom } from '../storage/joinedRooms.js'
@@ -281,7 +281,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
     if (!expandedPreviewOpen || !selectedFile || selectedPreviewFile?.dataUrl || !canResolveFileContent(selectedFile)) return
     let cancelled = false
     void ensureFileContent(selectedFile, { trackProgress: true }).catch((error) => {
-      if (!cancelled) setNotice({ tone: 'error', text: userFacingFetchError(error, 'ファイル本文', 'ファイル本文を取得できませんでした') })
+      if (!cancelled) setNotice(fetchErrorNotice(error, 'ファイル本文', 'ファイル本文を取得できませんでした'))
     })
     return () => { cancelled = true }
   }, [expandedPreviewOpen, selectedFile?.id, selectedPreviewFile?.dataUrl])

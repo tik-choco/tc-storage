@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { useFolderEscrow } from './useFolderEscrow.js'
 import { useWorkspaceSetters, useWorkspaceVault } from './useWorkspaceVault.js'
 import { descendantFolderIds, filterByName, sortBrowserFiles, sortBrowserFolders } from './appHelpers.js'
@@ -20,6 +20,7 @@ import { createPapersBackupInboxActions, papersBackupTopic } from './appPapersBa
 import { createPeerActions } from './appPeerActions.js'
 import { createSelectionActions } from './appSelectionActions.js'
 import { createShareImportActions } from './appShareImportActions.js'
+import type { FetchFailure } from './appTypes.js'
 import { deriveFolderFetchState } from './folderFetchState.js'
 import { createTownBackupInboxActions, townBackupTopic } from './appTownBackupInbox.js'
 import { createTranslationsInboxActions, translationsInboxTopic } from './appTranslationsInbox.js'
@@ -310,6 +311,12 @@ export function useAppController() {
 
   useEffect(() => setSelectedItems([]), [currentFolderId])
 
+  // Notices are replaced or cleared on navigation; keep the latest fetch failure for diagnostics.
+  const [lastFetchFailure, setLastFetchFailure] = useState<FetchFailure | null>(null)
+  useEffect(() => {
+    if (notice.detail) setLastFetchFailure({ at: new Date().toLocaleTimeString(), detail: notice.detail })
+  }, [notice])
+
   // An empty folder whose shared data has not arrived (offline, 0 peers, fetch failed) must not
   // look like a genuinely empty folder.
   const folderFetchState = deriveFolderFetchState({ folderId: currentFolder?.id ?? null, hasVisibleItems: folderRows.length + fileRows.length > 0, pendingShares, shareImportProgress, peerCount: network.state.peers.length })
@@ -450,6 +457,7 @@ export function useAppController() {
     openProfile: panel.openProfile,
     openProfileAvatarImages: avatarPicker.openProfileAvatarImages,
     openSettings: panel.openSettings,
+    lastFetchFailure,
     folderFetchState,
     retryFolderFetch,
     patchCurrentFolder: folderActions.patchCurrentFolder,
@@ -480,6 +488,7 @@ export function useAppController() {
     selection,
     setBrowserSortMode, setBrowserViewMode, setDeleteRequest, setDetailFileId, setDownloadConfirmRequest, setExpandedPreviewOpen, setFolderNameDraft,
     setFolderAccessModes, setFolderPanelOpen, setImportKeys, setProfileOpen, setQuery, setSettingsDraft, setSettingsOpen,
+    settings,
     settingsDraft,
     settingsOpen,
     shareFile: fileActions.shareFile,

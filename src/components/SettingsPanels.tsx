@@ -1,11 +1,14 @@
 import { Image, LogOut, Save, ShieldCheck, Sparkles, UserRound, X } from 'lucide-preact'
 import { useLayoutEffect, useState } from 'preact/hooks'
+import type { FetchFailure } from '../app/appTypes.js'
+import type { NetworkState } from '../p2p/p2p.js'
 import type { AppSettings } from '../storage/localSettings.js'
 import type { JoinedRoom } from '../storage/joinedRooms.js'
 import { requestOnboarding } from '../storage/onboarding.js'
 import { resolveLocale } from '@tik-choco/mistvault'
 import { VaultPanel } from '@tik-choco/mistvault/preact'
 import '@tik-choco/mistvault/ui.css'
+import { ConnectionStatus } from './ConnectionStatus.js'
 import { vault } from '../vault/index.js'
 import { clearVaultLink, pendingVaultCode, subscribeVaultLinks } from '../vault/link.js'
 import { vaultText } from '../vault/i18n.js'
@@ -20,8 +23,11 @@ export type ProfileAvatarImage = {
 }
 
 export function SettingsPanel(props: {
+  autoConnect: boolean
   draft: AppSettings
   joinedRooms: JoinedRoom[]
+  lastFetchFailure: FetchFailure | null
+  networkState: NetworkState
   onDraft: (settings: AppSettings) => void
   onClose: () => void
   onLeaveRoom: (roomId: string) => void
@@ -45,6 +51,7 @@ export function SettingsPanel(props: {
           <X size={17} />
         </button>
       </div>
+      <ConnectionStatus autoConnect={props.autoConnect} lastFetchFailure={props.lastFetchFailure} networkState={props.networkState} />
       <label>
         <span>roomId (yours)</span>
         <input value={props.draft.roomId} onInput={(event) => props.onDraft({ ...props.draft, roomId: event.currentTarget.value })} />

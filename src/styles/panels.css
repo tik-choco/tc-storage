@@ -361,3 +361,50 @@
 .joined-room-item button:hover {
   background: var(--border-soft);
 }
+
+.connection-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.connection-status strong {
+  color: var(--text-h);
+}
+
+.connection-status p,
+.connection-status dl,
+.connection-status dd {
+  margin: 0;
+}
+
+.connection-status p {
+  line-height: 1.6;
+}
+
+.connection-status summary {
+  color: var(--text-subtle);
+  cursor: pointer;
+}
+
+.connection-status dl {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.connection-status dt {
+  color: var(--text-subtle);
+}
+
+.connection-status dd {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
