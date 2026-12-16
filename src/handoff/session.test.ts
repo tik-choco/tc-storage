@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHandoffLink } from './handoffLink.js'
-import { CHUNK_BYTES, FrameType, MAX_FRAME, WINDOW_CHUNKS } from './protocol.js'
-import { sourceFromFile, startReceiver, startSender, type HandoffSession, type HandoffSink, type HandoffState, type HandoffTransport } from './session.js'
+import { CHUNK_BYTES, chunkRange, FrameType, MAX_FRAME, RESUMABLE_WINDOW_CHUNKS, WINDOW_CHUNKS } from './protocol.js'
+import { sourceFromFile, startReceiver, startSender, type HandoffSession, type HandoffSink, type HandoffSource, type HandoffState, type HandoffTransport } from './session.js'
 
 type Endpoint = { room: string; message: (peer: string, bytes: Uint8Array) => void; peer: (id: string, connected: boolean) => void }
 function network() {
@@ -38,7 +38,12 @@ function network() {
     }
     return { api, leave }
   }
-  return { peers, sent, transport, get maxBacklog() { return maxBacklog }, filter: (fn: typeof filter) => { filter = fn } }
+  // Break the link between two peers without either page leaving the room.
+  function link(a: string, b: string, connected: boolean) {
+    filter = connected ? () => true : (from, to) => !((from === a && to === b) || (from === b && to === a))
+    peers.get(a)?.peer(b, connected); peers.get(b)?.peer(a, connected)
+  }
+  return { peers, sent, link, transport, get maxBacklog() { return maxBacklog }, filter: (fn: typeof filter) => { filter = fn } }
 }
 function makeSink() {
   const chunks: Uint8Array<ArrayBuffer>[][] = []
@@ -62,28 +67,30 @@ afterEach(async () => {
   expect(localStorageWrites).not.toHaveBeenCalled()
   vi.unstubAllGlobals()
 })
-function pair(files: File[], idleMs = 1000) {
+function pair(files: (File | HandoffSource)[], idleMs = 1000, options: { legacy?: boolean; reconnectMs?: number } = {}) {
   const net = network(), link = createHandoffLink()
+  if (options.legacy) delete link.p
+  const timing = { idleMs, reconnectMs: options.reconnectMs, retryMs: 50 }
   const a = net.transport('sender'), b = net.transport('receiver')
   let s: HandoffState | undefined, r: HandoffState | undefined
-  const sender = startSender({ link, transport: a.api, idleMs, update: state => { s = state } }, files.map(sourceFromFile))
-  const receiver = startReceiver({ link, transport: b.api, idleMs, update: state => { r = state } })
+  const sender = startSender({ link, transport: a.api, ...timing, update: state => { s = state } }, files.map(file => file instanceof File ? sourceFromFile(file) : file))
+  const receiver = startReceiver({ link, transport: b.api, ...timing, update: state => { r = state } })
   sessions.push(sender, receiver)
   return { net, link, a, b, sender, receiver, get s() { return s }, get r() { return r } }
 }
 const ready = (p: ReturnType<typeof pair>) => vi.waitFor(() => expect(p.r?.phase).toBe('confirm'), { timeout: 3000, interval: 5 })
 describe('ephemeral direct transfer', () => {
-  it('streams multiple files (including odd-sized multi-MiB and empty) with bounded windows, verification and teardown', async () => {
+  it.each([false, true])('streams multiple files (including odd-sized multi-MiB and empty) with bounded windows, verification and teardown (legacy=%s)', async legacy => {
     const data = new Uint8Array(3 * 1024 ** 2 + 73)
     for (let i = 0; i < data.length; i++) data[i] = i % 251
     const file = new File([data], 'odd.bin', { type: 'application/octet-stream' })
     const originalSlice = file.slice.bind(file)
     const slice = vi.spyOn(file, 'slice').mockImplementation((start, end) => {
-      expect(end! - start!).toBeLessThanOrEqual(CHUNK_BYTES)
+      expect(end! - start!).toBeLessThanOrEqual(RESUMABLE_WINDOW_CHUNKS * CHUNK_BYTES)
       return originalSlice(start, end)
     })
     const fullRead = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('whole file read forbidden'))
-    const p = pair([new File(['hello world'], 'hello.txt'), file, new File([], 'empty')], 5000)
+    const p = pair([new File(['hello world'], 'hello.txt'), file, new File([], 'empty')], 5000, { legacy })
     await ready(p)
     expect(p.net.sent.filter(x => x.type === FrameType.Data)).toHaveLength(0)
     expect(p.r?.files.map(f => f.name)).toEqual(['hello.txt', 'odd.bin', 'empty'])
@@ -102,7 +109,7 @@ describe('ephemeral direct transfer', () => {
     expect(sink.finish).toHaveBeenCalledOnce()
     expect(sink.abort).not.toHaveBeenCalled()
     expect(slice).toHaveBeenCalled(); expect(fullRead).not.toHaveBeenCalled()
-    expect(p.net.maxBacklog).toBeLessThanOrEqual(WINDOW_CHUNKS)
+    expect(p.net.maxBacklog).toBeLessThanOrEqual(legacy ? WINDOW_CHUNKS : RESUMABLE_WINDOW_CHUNKS)
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
     expect(p.net.peers.size).toBe(0)
   }, 15000)
@@ -152,7 +159,7 @@ describe('ephemeral direct transfer', () => {
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
   })
   it('times out without ACKs and tears down both sessions', async () => {
-    const p = pair([new File([new Uint8Array(CHUNK_BYTES * 20)], 'lost.bin')], 100)
+    const p = pair([new File([new Uint8Array(CHUNK_BYTES * 20)], 'lost.bin')], 100, { legacy: true })
     await ready(p)
     p.net.filter((_from, _to, bytes) => bytes[1] !== FrameType.Ack)
     const sink = makeSink()
@@ -163,8 +170,8 @@ describe('ephemeral direct transfer', () => {
     expect(sink.abort).toHaveBeenCalledOnce(); expect(sink.finish).not.toHaveBeenCalled()
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
   })
-  it('rejects tampered data and discards partial output', async () => {
-    const p = pair([new File([new Uint8Array(CHUNK_BYTES * 2)], 'tampered.bin')])
+  it.each([false, true])('rejects tampered data and discards partial output (legacy=%s)', async legacy => {
+    const p = pair([new File([new Uint8Array(CHUNK_BYTES * 2)], 'tampered.bin')], 100, { legacy, reconnectMs: 2000 })
     await ready(p)
     p.net.filter((_from, _to, bytes) => { if (bytes[1] === FrameType.Data) bytes[bytes.length - 1] ^= 1; return true })
     const sink = makeSink()
@@ -219,4 +226,131 @@ it('awaits pending non-interactive sink cleanup before emitting a terminal state
   expect((await p.receiver.finished).phase).toBe('cancelled')
   expect(sink.abort).toHaveBeenCalledOnce()
   expect(sink.begin).not.toHaveBeenCalled()
+})
+
+const pattern = (size: number) => Uint8Array.from({ length: size }, (_, i) => (i * 31 + (i >> 8)) % 251)
+describe('resumption after a lost connection', () => {
+  it('continues from the last written chunk and delivers identical bytes', async () => {
+    const first = pattern(CHUNK_BYTES * 200 + 123), second = pattern(CHUNK_BYTES * 20)
+    const p = pair([new File([first], 'a.bin'), new File([second], 'b.bin')], 2000)
+    await ready(p)
+    const sink = makeSink()
+    const store = sink.write.getMockImplementation()!
+    const cuts = new Set([70, 130, 210])
+    let writes = 0
+    sink.write.mockImplementation(async (i, bytes) => {
+      await store(i, bytes)
+      if (!cuts.delete(++writes)) return
+      p.net.link('sender', 'receiver', false)
+      setTimeout(() => p.net.link('sender', 'receiver', true), 30)
+    })
+    const phases = new Set<string>()
+    const watch = setInterval(() => { phases.add(p.s!.phase); phases.add(p.r!.phase) }, 1)
+    await p.receiver.accept(async () => sink.sink)
+    const results = await Promise.all([p.sender.finished, p.receiver.finished])
+    clearInterval(watch)
+    expect(results.map(r => r.phase)).toEqual(['done', 'done'])
+    expect(phases).toContain('reconnecting')
+    expect(await new Blob(sink.chunks[0]).arrayBuffer()).toEqual(first.buffer)
+    expect(await new Blob(sink.chunks[1]).arrayBuffer()).toEqual(second.buffer)
+    // Nothing was written twice, and at most one window was resent per interruption.
+    expect(sink.write).toHaveBeenCalledTimes(221)
+    const resent = p.net.sent.filter(x => x.type === FrameType.Data).length - 221
+    expect(resent).toBeGreaterThanOrEqual(0); expect(resent).toBeLessThanOrEqual(3 * RESUMABLE_WINDOW_CHUNKS)
+    expect(results[0].bytes).toBe(first.length + second.length)
+    expect(sink.abort).not.toHaveBeenCalled()
+  }, 15000)
+  it.each([FrameType.Ack, FrameType.FileEnd, FrameType.FileOk, FrameType.Done, FrameType.Verified])('recovers when one control frame (type %s) is silently lost', async type => {
+    const data = pattern(CHUNK_BYTES * 20 + 5)
+    const p = pair([new File([data], 'a.bin'), new File([], 'empty')], 150)
+    await ready(p)
+    let lost = false
+    p.net.filter((_from, _to, bytes) => { if (!lost && bytes[1] === type) { lost = true; return false } return true })
+    const sink = makeSink()
+    await p.receiver.accept(async () => sink.sink)
+    const results = await Promise.all([p.sender.finished, p.receiver.finished])
+    expect(lost).toBe(true)
+    expect(results.map(r => r.phase)).toEqual(['done', 'done'])
+    expect(await new Blob(sink.chunks[0]).arrayBuffer()).toEqual(data.buffer)
+    expect(sink.finish).toHaveBeenCalledOnce()
+  }, 15000)
+  it('does not let another holder of the link take over an interrupted transfer', async () => {
+    const p = pair([new File([pattern(CHUNK_BYTES * 40)], 'a.bin')], 1000, { reconnectMs: 300 })
+    await ready(p)
+    const sink = makeSink()
+    sink.write.mockImplementationOnce(async () => { p.net.link('sender', 'receiver', false) })
+    await p.receiver.accept(async () => sink.sink)
+    await vi.waitFor(() => expect(p.s?.phase).toBe('reconnecting'))
+    const c = p.net.transport('third')
+    let other: HandoffState | undefined
+    const third = startReceiver({ link: createHandoffLink(), transport: c.api, update: state => { other = state } })
+    sessions.push(third)
+    await c.api.join(p.link.room, () => {}, () => {})
+    const [s, r] = await Promise.all([p.sender.finished, p.receiver.finished])
+    expect([s.phase, r.phase]).toEqual(['failed', 'failed'])
+    expect(p.net.sent.filter(x => x.to === 'third')).toHaveLength(0)
+    expect(other?.files).toEqual([])
+    expect(sink.abort).toHaveBeenCalledOnce(); expect(sink.finish).not.toHaveBeenCalled()
+  })
+  it('keeps the sender alive while the receiver commits a large file', async () => {
+    const p = pair([new File(['hello'], 'a.txt')], 60)
+    await ready(p)
+    const sink = makeSink()
+    sink.finish.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 400)))
+    await p.receiver.accept(async () => sink.sink)
+    expect((await p.sender.finished).phase).toBe('done')
+    expect((await p.receiver.finished).phase).toBe('done')
+    expect(p.net.sent.filter(x => x.type === FrameType.Challenge)).toHaveLength(1)
+  })
+})
+
+describe('multi-TiB offsets (simulated positions, not a real transfer)', () => {
+  it.each([2 ** 31, 2 ** 32, 2 ** 40, 5 * 2 ** 40 + 7, 16 * 2 ** 40])('splits %i bytes without gaps or rounding', size => {
+    const last = Math.ceil(size / CHUNK_BYTES) - 1
+    expect(last).toBeLessThan(2 ** 32)
+    for (const chunk of [0, 1, Math.floor(last / 2), last - 1]) {
+      const range = chunkRange(size, chunk)
+      expect(range.end - range.start).toBe(CHUNK_BYTES)
+      expect(BigInt(range.start)).toBe(BigInt(chunk) * BigInt(CHUNK_BYTES))
+      expect(chunkRange(size, chunk + 1).start).toBe(range.end)
+    }
+    expect(chunkRange(size, last).end).toBe(size)
+    expect(chunkRange(size, last + 1)).toEqual({ start: size, end: size })
+  })
+  it.each([[2 ** 31, 0], [2 ** 32, 0], [5 * 2 ** 40, 70]])('crosses offset %i, interrupted at write %i', async (boundary, cut) => {
+    const size = boundary + CHUNK_BYTES * 100 + 7
+    const from = Math.floor(boundary / CHUNK_BYTES) - 30
+    const byteAt = (offset: number) => Number(BigInt(offset) % 251n)
+    const reads: number[] = []
+    const source: HandoffSource = {
+      name: 'huge.bin', size, mime: '',
+      slice: (start, end) => ({ async arrayBuffer() {
+        reads.push(start)
+        return Uint8Array.from({ length: end - start }, (_, i) => byteAt(start + i)).buffer
+      } }),
+    }
+    const p = pair([source], 2000)
+    await ready(p)
+    // Pretend everything before the boundary was already transferred.
+    const start = chunkRange(size, from).start
+    const jump = (session: HandoffSession) => Object.assign(session, { chunk: from, acked: from, offset: start,
+      checkpoints: [{ chunk: from, hash: (session as unknown as { hash: { clone(): unknown } }).hash.clone() }] })
+    let offset = start, writes = 0, intact = true
+    const sink = makeSink()
+    sink.begin.mockImplementation(async () => { jump(p.receiver); jump(p.sender) })
+    sink.write.mockImplementation(async (_i, bytes) => {
+      intact &&= bytes.every((value, i) => value === byteAt(offset + i))
+      offset += bytes.length
+      if (++writes !== cut) return
+      p.net.link('sender', 'receiver', false)
+      setTimeout(() => p.net.link('sender', 'receiver', true), 20)
+    })
+    await p.receiver.accept(async () => sink.sink)
+    const results = await Promise.all([p.sender.finished, p.receiver.finished])
+    expect(results.map(r => r.phase)).toEqual(['done', 'done'])
+    expect(intact).toBe(true)
+    expect(offset).toBe(size)
+    expect(Math.min(...reads)).toBe(start); expect(Math.max(...reads)).toBeLessThan(size)
+    expect(results[0].bytes).toBe(size)
+  }, 15000)
 })

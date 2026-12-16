@@ -13,7 +13,7 @@ type PickerWindow = Window & {
   showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandle>
   showDirectoryPicker?: (options: { mode: 'readwrite' }) => Promise<FileSystemDirectoryHandle>
 }
-type Writer = { write(bytes: Uint8Array<ArrayBuffer>): Promise<void>; close(): Promise<void>; abort(): Promise<void> }
+type Writer = { write(bytes: Uint8Array<ArrayBuffer>): Promise<void>; flush(): Promise<void>; close(): Promise<void>; abort(): Promise<void> }
 export type SaveStrategy = 'picker' | 'opfs' | 'memory'
 type OnDeviceSaveReady = (batch: DeviceSaveBatch) => void
 
@@ -51,11 +51,34 @@ function serialize(sink: HandoffSink): HandoffSink {
   }
 }
 
+// One disk request per 15 KiB frame makes the browser process grow with the file size.
+// At most this much received data per open file waits in memory.
+const WRITE_BYTES = 1024 ** 2
+function batched(writer: Omit<Writer, 'flush'>): Writer {
+  let buffer: Uint8Array<ArrayBuffer> | undefined, used = 0
+  const flush = async () => {
+    if (!buffer || !used) return
+    const bytes = used === buffer.length ? buffer : buffer.slice(0, used)
+    buffer = undefined; used = 0
+    await writer.write(bytes)
+  }
+  return {
+    async write(bytes) {
+      if (used + bytes.length > WRITE_BYTES) await flush()
+      buffer ??= new Uint8Array(WRITE_BYTES)
+      buffer.set(bytes, used); used += bytes.length
+    },
+    flush,
+    async close() { await flush(); await writer.close() },
+    async abort() { buffer = undefined; used = 0; await writer.abort() },
+  }
+}
+
 async function streamWriter(handle: FileSystemFileHandle, opfs: boolean): Promise<Writer> {
   if (typeof handle.createWritable === 'function') {
     try {
       const writer = await handle.createWritable({ keepExistingData: false })
-      return { write: bytes => writer.write(bytes), close: () => writer.close(), abort: () => writer.abort() }
+      return batched({ write: bytes => writer.write(bytes), close: () => writer.close(), abort: () => writer.abort() })
     } catch (error) {
       if (!opfs || !(error instanceof DOMException && error.name === 'NotSupportedError')) throw error
     }
@@ -63,19 +86,19 @@ async function streamWriter(handle: FileSystemFileHandle, opfs: boolean): Promis
   if (!opfs) throw new Error('This browser cannot write to the selected file')
   const worker = new Worker(new URL('./opfsWorker.ts', import.meta.url), { type: 'module' })
   let closed = false
-  const request = (data: unknown): Promise<void> => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { closed = true; worker.terminate(); reject(new Error('OPFS write timed out')) }, 25_000)
+  // Closing flushes the whole file, which takes far longer than a write for large files.
+  const request = (data: unknown, timeoutMs = 25_000): Promise<void> => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { closed = true; worker.terminate(); reject(new Error('OPFS write timed out')) }, timeoutMs)
     worker.onmessage = ({ data }) => { clearTimeout(timer); data.ok ? resolve() : reject(new Error(data.error)) }
     worker.onerror = () => { clearTimeout(timer); closed = true; worker.terminate(); reject(new Error('OPFS worker failed')) }
     try { worker.postMessage(data) } catch (error) { clearTimeout(timer); reject(error) }
   })
   try { await request({ handle }) } catch (error) { worker.terminate(); throw error }
-  return {
-    // Do not transfer bytes: the receiver still needs them for SHA-256.
+  return batched({
     write: bytes => request({ bytes }),
-    close: async () => { try { await request({ close: true }) } finally { closed = true; worker.terminate() } },
+    close: async () => { try { await request({ close: true }, 10 * 60_000) } finally { closed = true; worker.terminate() } },
     abort: async () => { if (!closed) { closed = true; try { await request({ close: true }) } finally { worker.terminate() } } },
-  }
+  })
 }
 
 function safeName(name: string): string {
@@ -112,7 +135,8 @@ async function pickerSink(files: FileInfo[]): Promise<HandoffSink> {
       writers.set(file, await streamWriter(handle, false))
     },
     async write(file, bytes) { await writers.get(file)!.write(bytes) },
-    async end() {}, // Keep uncommitted FSA streams until every file is verified.
+    // Keep uncommitted FSA streams until every file is verified.
+    async end(file) { await writers.get(file)!.flush() },
     async finish(signal) {
       for (const [file, writer] of writers) { signal?.throwIfAborted(); await writer.close(); writers.delete(file) }
       signal?.throwIfAborted()
@@ -130,6 +154,10 @@ async function pickerSink(files: FileInfo[]): Promise<HandoffSink> {
 async function opfsSink(files: FileInfo[], signal?: AbortSignal, onDeviceSaveReady?: OnDeviceSaveReady): Promise<HandoffSink> {
   const root = await navigator.storage.getDirectory()
   signal?.throwIfAborted()
+  // Fail before the transfer rather than hours into it. Estimates can be missing or zero.
+  const { quota, usage } = await navigator.storage.estimate?.().catch(() => undefined) ?? {}
+  signal?.throwIfAborted()
+  if (quota && files.reduce((sum, file) => sum + file.size, 0) > quota - (usage ?? 0)) throw new Error('Browser storage quota is too small for these files')
   const name = TEMP_PREFIX + Date.now() + '-' + crypto.randomUUID()
   // A lock lives only as long as this page does. Other tabs may sweep crash
   // remnants immediately without removing files of a live transfer.

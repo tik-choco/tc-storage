@@ -32,6 +32,14 @@ export class Sha256 {
     if (i < data.length) { this.block.set(data.subarray(i)); this.used = data.length - i }
     return this
   }
+  /** Independent copy, so a transfer can roll back to an acknowledged offset. */
+  clone(): Sha256 {
+    if (this.finished) throw new Error('Hash already finalized')
+    const copy = new Sha256()
+    copy.state.set(this.state); copy.block.set(this.block)
+    copy.length = this.length; copy.used = this.used
+    return copy
+  }
   digestHex(): string {
     if (this.finished) throw new Error('Hash already finalized')
     this.finished = true

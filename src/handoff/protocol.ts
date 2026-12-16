@@ -4,7 +4,14 @@ import { toArrayBuffer } from '../crypto/cryptoEncoding.js'
 export const MAX_FRAME = 16 * 1024
 export const CHUNK_BYTES = 15 * 1024
 export const WINDOW_CHUNKS = 8
-export const MAX_TOTAL = 1024 ** 3
+// Resumable (protocol 2) peers. The window bounds unacknowledged plaintext on both
+// sides to 960 KiB, below mistlib's 1 MiB bufferedAmount high watermark.
+export const RESUMABLE_WINDOW_CHUNKS = 64
+export const RESUMABLE_ACK_CHUNKS = 16
+// Chunk indexes are uint32 (about 60 TiB per file) and offsets stay far below 2^53.
+export const MAX_TOTAL = 16 * 1024 ** 4
+// Files already in TC Storage are decoded from in-memory data URLs.
+export const MAX_STORED_TOTAL = 1024 ** 3
 export const MAX_FILES = 128
 const HEADER = 22 // version, type, file index, chunk index, 12-byte IV
 const TAG = 16
@@ -27,7 +34,7 @@ export function validateManifest(value: unknown): FileInfo[] {
     total += p.size!
     return { name: p.name, size: p.size!, mime: p.mime }
   })
-  if (total > MAX_TOTAL) throw new Error('Transfer exceeds 1 GiB')
+  if (total > MAX_TOTAL) throw new Error('Transfer exceeds size limit')
   if (jsonBytes(files).length > MAX_FRAME - HEADER - TAG) throw new Error('File list is too large')
   return files
 }
@@ -54,6 +61,15 @@ export class HandoffKeys {
   }
 }
 export const proofBytes = (challenge: string, nonce: string) => encoder.encode('tc-handoff/auth/v1/' + challenge + '/' + nonce)
+
+/** The connection lost a frame. A resumable session reconnects instead of failing. */
+export class LinkInterruptedError extends Error {}
+
+/** Byte range of a chunk. Plain number arithmetic: exact for every offset below 2^53. */
+export function chunkRange(size: number, chunk: number): { start: number; end: number } {
+  const start = Math.min(size, chunk * CHUNK_BYTES)
+  return { start, end: Math.min(size, start + CHUNK_BYTES) }
+}
 
 /** Bootstrap messages use random IVs; authenticated channel keys are unique to the
  * challenge + receiver nonce, with strict per-direction counters starting at zero. */
@@ -95,6 +111,20 @@ export class FrameCodec {
     if (!Object.values(FrameType).includes(header[1] as FrameKind)) throw new Error('Unknown frame type')
     if (this.channel) this.receiveCounter++
     return { type: header[1] as FrameKind, file: view.getUint32(2), chunk: view.getUint32(6), body }
+  }
+  /** For resumable channels: mistlib may flush frames of a previous connection after a
+   * reconnect, or drop frames from its bounded reconnect queue. Skip the former and
+   * report the latter as an interruption; neither ever reaches the session as data. */
+  async openResumable(bytes: Uint8Array): Promise<Frame | undefined> {
+    if (bytes.length < HEADER + TAG || bytes.length > MAX_FRAME) return
+    const counter = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(14)
+    if (counter < BigInt(this.receiveCounter)) return
+    try { return await this.open(bytes) }
+    catch (error) {
+      // Nothing authentic has arrived on this connection yet: a leftover frame.
+      if (this.receiveCounter === 0) return
+      throw new LinkInterruptedError('Frame sequence interrupted', { cause: error })
+    }
   }
 }
 

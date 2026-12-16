@@ -184,3 +184,27 @@ it('does not create an OPFS directory when cancelled during storage capability r
   expect(root.getDirectoryHandle).not.toHaveBeenCalled()
   expect(root.removeEntry).not.toHaveBeenCalled()
 })
+
+it('writes to disk in bounded batches and keeps the byte order', async () => {
+  const { dir, writers } = fakeDirectory()
+  vi.stubGlobal('window', { showDirectoryPicker: async () => dir })
+  const frame = 15 * 1024, count = 200
+  const sink = await makeHandoffSink([{ ...info[0], size: frame * count }, info[1]], 'picker')
+  await sink.begin(0)
+  for (let i = 0; i < count; i++) await sink.write(0, new Uint8Array(frame).fill(i))
+  await sink.end(0)
+  const written = writers.get('first.bin')!.write.mock.calls.map(([bytes]) => bytes as Uint8Array<ArrayBuffer>)
+  expect(written.length).toBeLessThanOrEqual(4)
+  expect(Math.max(...written.map(bytes => bytes.length))).toBeLessThanOrEqual(1024 ** 2)
+  const all = new Uint8Array(await new Blob(written).arrayBuffer())
+  expect(all.length).toBe(frame * count)
+  expect(all.every((value, i) => value === Math.floor(i / frame))).toBe(true)
+  await sink.abort()
+})
+
+it('rejects an OPFS transfer that exceeds the browser quota before creating files', async () => {
+  const root = { getDirectoryHandle: vi.fn(), removeEntry: vi.fn() }
+  vi.stubGlobal('navigator', { storage: { getDirectory: async () => root, estimate: async () => ({ quota: 10, usage: 7 }) } })
+  await expect(makeHandoffSink(info, 'opfs')).rejects.toThrow(/quota/)
+  expect(root.getDirectoryHandle).not.toHaveBeenCalled()
+})

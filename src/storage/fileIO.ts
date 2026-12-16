@@ -3,6 +3,14 @@ import { bytesToBase64 } from '../crypto/cryptoEncoding.js'
 import { dataUrlToBytes } from '../util/zip.js'
 import { makeFileFromDataUrl, type FileRecord } from './domain.js'
 
+/**
+ * Files kept in TC Storage are Base64 inside encrypted, again Base64-encoded JSON (16/9 of
+ * the size). Past roughly 300 MiB that exceeds the 2^29-24 character string limit of
+ * Chromium, so such a file could never be saved or opened there. Larger files go through
+ * the chunked direct transfer instead (src/handoff).
+ */
+export const MAX_STORED_FILE_BYTES = 280 * 1024 ** 2
+
 export async function readBrowserFile(file: File, folderId: string, now: string, nodeId: string): Promise<FileRecord> {
   const bytes = new Uint8Array(await file.arrayBuffer())
   const checksum = await sha256Hex(bytes)

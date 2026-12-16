@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import type { FileRecord } from '../storage/domain.js'
 import { isEd25519DidKey } from '../crypto/didIdentity.js'
 import { createHandoffLink, decodeHandoffLink, encodeHandoffLink, takeHandoffFragment } from '../handoff/handoffLink.js'
-import { MAX_FILES, MAX_TOTAL } from '../handoff/protocol.js'
+import { MAX_FILES, MAX_STORED_TOTAL } from '../handoff/protocol.js'
 import { sourceFromFile, startReceiver, startSender, type HandoffSession, type HandoffSource, type HandoffState, type HandoffTransport } from '../handoff/session.js'
 import { makeHandoffSink, sweepHandoffTemps, type SaveStrategy } from '../handoff/sink.js'
 import { createHandoffTransport, type IdentityProvider } from '../handoff/transport.js'
@@ -162,7 +162,7 @@ export function useQuickHandoff(options: {
     preparation.current = controller
     setView({ mode: 'send', preparing: true })
     try {
-      if (files.length > MAX_FILES || files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL) throw new Error('Maximum 128 files / 1 GiB')
+      if (files.length > MAX_FILES || files.reduce((n, f) => n + f.size, 0) > MAX_STORED_TOTAL) throw new Error('Maximum 128 files / 1 GiB')
       const sources: HandoffSource[] = []
       for (const file of files) sources.push(await latest.current.readSource!(file, controller.signal))
       controller.signal.throwIfAborted()

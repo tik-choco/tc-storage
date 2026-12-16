@@ -6,7 +6,7 @@ import { reserveClipboardWrite, writeReservedClipboard } from '../util/clipboard
 import { stampFilePatch } from '../storage/crdt.js'
 import { addActivity, stripFileContent, touchSnapshot, type FileRecord, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
-import { readBrowserFile } from '../storage/fileIO.js'
+import { MAX_STORED_FILE_BYTES, readBrowserFile } from '../storage/fileIO.js'
 import { generateFileShareKey } from '../crypto/fileShareKeys.js'
 import { generateFolderKey } from '../crypto/folderKeys.js'
 import type { AppSettings } from '../storage/localSettings.js'
@@ -69,11 +69,16 @@ export function createFileActions(options: FileActionOptions) {
     if (!folderKeysRef.current[targetFolderId]) setFolderKeys((current) => ({ ...current, [targetFolderId]: passphrase }))
     if (sharedRoot && !folderKeysRef.current[sharedRoot.id]) setFolderKeys((current) => ({ ...current, [sharedRoot.id]: passphrase }))
     const now = new Date().toISOString()
-    const browserFiles = [...fileList]
+    const browserFiles = [...fileList].filter((file) => file.size <= MAX_STORED_FILE_BYTES)
+    const oversized = fileList.length - browserFiles.length
+    const oversizedText = oversized ? `${oversized} 件は1ファイル280 MiBの上限を超えるため追加していません。「端末のファイルを渡す」を使うと、保存せずに直接送れます` : ''
+    if (!browserFiles.length) return setNotice({ tone: 'error', text: oversizedText })
     setBusy('upload')
     setNotice({ tone: 'info', text: `${browserFiles.length} 件のファイルを読み込み中...` })
     try {
-      const uploaded = await Promise.all(browserFiles.map((file) => readBrowserFile(file, targetFolderId, now, settings.nodeId)))
+      // One at a time: each read briefly holds the raw bytes and their Base64 copy.
+      const uploaded: FileRecord[] = []
+      for (const file of browserFiles) uploaded.push(await readBrowserFile(file, targetFolderId, now, settings.nodeId))
       const optimisticFiles = optimisticUploadedFiles(snapshotRef.current.files, uploaded, now, settings.nodeId)
       setFileContentCache((current) => {
         const next = { ...current }
@@ -84,7 +89,9 @@ export function createFileActions(options: FileActionOptions) {
         return next
       })
       setSnapshot((current) => touchSnapshot(addActivity({ ...current, files: mergeUploadedFiles(current.files, optimisticFiles.map(stripFileContent), now, settings.nodeId) }, { actorNodeId: settings.nodeId, folderId: targetFolderId, action: 'file.upload', detail: `${uploaded.length} 件のファイルを追加` }, now), settings.nodeId))
-      setNotice({ tone: 'success', text: `${uploaded.length} 件のファイルを追加しました。保存はバックグラウンドで続行します` })
+      setNotice(oversized
+        ? { tone: 'error', text: `${uploaded.length} 件のファイルを追加しました。${oversizedText}` }
+        : { tone: 'success', text: `${uploaded.length} 件のファイルを追加しました。保存はバックグラウンドで続行します` })
       void storeUploadedFilesInBackground(optimisticFiles, storageFolder, passphrase)
     } catch (error) {
       setNotice({ tone: 'error', text: describeError(error, 'アップロードに失敗しました') })

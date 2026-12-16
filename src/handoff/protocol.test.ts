@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHandoffLink, decodeHandoffLink, encodeHandoffLink, takeHandoffFragment, HANDOFF_LIFETIME } from './handoffLink.js'
-import { FrameType, HandoffKeys, CHUNK_BYTES, MAX_FRAME, validateManifest } from './protocol.js'
+import { FrameType, HandoffKeys, CHUNK_BYTES, MAX_FRAME, MAX_TOTAL, validateManifest } from './protocol.js'
 import { Sha256 } from './sha256.js'
 import { hex } from '../crypto/cryptoEncoding.js'
 
@@ -70,7 +70,8 @@ describe('encrypted handoff frames', () => {
   it('validates manifest limits and names', () => {
     expect(validateManifest([{ name: '空.txt', size: 0, mime: 'text/plain' }])).toHaveLength(1)
     expect(() => validateManifest([{ name: '../x', size: 1, mime: '' }])).toThrow()
-    expect(() => validateManifest([{ name: 'x', size: 1024 ** 3 + 1, mime: '' }])).toThrow()
+    expect(() => validateManifest([{ name: 'x', size: MAX_TOTAL + 1, mime: '' }])).toThrow()
+    expect(validateManifest([{ name: 'x', size: 5 * 1024 ** 4 + 7, mime: '' }])[0].size).toBe(5 * 1024 ** 4 + 7)
   })
 })
 describe('incremental SHA-256', () => {

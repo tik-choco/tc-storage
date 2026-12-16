@@ -65,7 +65,7 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
   const strategy = chosen ?? (preferred === 'opfs' && opfsAvailable === false ? 'memory' : preferred)
   const checking = strategy === 'opfs' && opfsAvailable === undefined
   const tooBig = strategy === 'memory' && (state?.total ?? 0) > MEMORY_LIMIT
-  const progress = phase === 'sending' || phase === 'receiving' || phase === 'verifying'
+  const progress = phase === 'sending' || phase === 'receiving' || phase === 'reconnecting' || phase === 'verifying'
   const speed = useTransferSpeed(state)
   const percent = state?.total ? Math.floor(100 * state.bytes / state.total) : phase === 'verifying' ? 100 : 0
   const error = view.error ?? state?.error
@@ -172,8 +172,8 @@ export function QuickHandoffPanel({ handoff, guest = false, onClose }: {
           {guest && !view.deviceShare ? <p>{t.guestDone}</p> : null}
           {view.mode === 'receive' && view.strategy !== 'picker' && !view.deviceShare ? <p>{t.downloaded}</p> : null}
         </div> : status ? <div class={'quick-handoff-status' + (phase === 'expired' ? ' expired' : '')} role="status" aria-live="polite">
-          {!terminal && (view.preparing || phase === 'connecting' || phase === 'waiting' || phase === 'choosing' || phase === 'verifying') ? <LoaderCircle class="quick-handoff-spinner" size={18} aria-hidden="true" /> : null}
-          {connected && phase !== 'confirm' ? <span class="quick-handoff-connected"><Check size={16} aria-hidden="true" />{t.connected}</span> : null}
+          {!terminal && (view.preparing || phase === 'connecting' || phase === 'waiting' || phase === 'choosing' || phase === 'reconnecting' || phase === 'verifying') ? <LoaderCircle class="quick-handoff-spinner" size={18} aria-hidden="true" /> : null}
+          {connected && phase !== 'confirm' && phase !== 'reconnecting' ? <span class="quick-handoff-connected"><Check size={16} aria-hidden="true" />{t.connected}</span> : null}
           <span>{status}</span>
         </div> : null}
         {phase === 'done' && deviceSaves[0] ? <DeviceSavePanel key={deviceSaves[0].id} entry={deviceSaves[0]} count={deviceSaves.length} onRemove={handoff.deviceSaves.remove} /> : null}

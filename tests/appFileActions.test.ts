@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { optimisticUploadedFiles } from '../src/app/appFileActions.js'
+import { createFileActions, optimisticUploadedFiles } from '../src/app/appFileActions.js'
 import { mergeUploadedFiles } from '../src/app/appHelpers.js'
-import { makeFileFromDataUrl } from '../src/storage/domain.js'
+import { makeFileFromDataUrl, type StorageSnapshot } from '../src/storage/domain.js'
+import { MAX_STORED_FILE_BYTES } from '../src/storage/fileIO.js'
 
 test('optimisticUploadedFiles keeps same-name uploads as separate rows while content stores in background', () => {
   const previous = makeFileFromDataUrl({
@@ -100,6 +101,43 @@ test('mergeUploadedFiles replaces by cid instead of file name', () => {
   assert.equal(mergedWithSameCid[0]?.checksum, sameCidDifferentName.checksum)
   assert.equal(mergedWithSameCid[0]?.lastCid, sameCidDifferentName.lastCid)
   assert.equal(mergedWithSameCid[0]?.version, previous.version + 1)
+})
+
+test('uploadFiles reads one file at a time and never reads a file too large to store', async () => {
+  let reading = 0, mostReading = 0
+  const browserFile = (name: string, size: number) => ({
+    name, size, type: '',
+    async arrayBuffer() {
+      assert.ok(size <= MAX_STORED_FILE_BYTES, 'oversized file must not be read')
+      mostReading = Math.max(mostReading, ++reading)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      reading -= 1
+      return new Uint8Array(size).buffer
+    },
+  })
+  let snapshot = { folders: [{ id: 'folder-a', parentId: null, name: 'a' }], files: [], activity: [], clock: 1, originNode: 'node-a' } as unknown as StorageSnapshot
+  const notices: { tone: string; text: string }[] = []
+  const ignore = () => {}
+  const actions = createFileActions({
+    snapshotRef: { get current() { return snapshot } }, folderKeysRef: { current: { 'folder-a': 'dummy-key' } },
+    settings: { nodeId: 'node-a' }, currentFolderId: 'folder-a', folders: [], fileShareKeys: {},
+    setSnapshot: (update: (value: StorageSnapshot) => StorageSnapshot) => { snapshot = update(snapshot) },
+    setNotice: (notice: { tone: string; text: string }) => { notices.push(notice) },
+    setBusy: ignore, setFileContentCache: ignore, setFolderKeys: ignore,
+  } as unknown as Parameters<typeof createFileActions>[0])
+
+  await actions.uploadFiles([browserFile('a', 3), browserFile('huge', 5 * 1024 ** 4), browserFile('b', 4)] as unknown as FileList)
+  assert.equal(mostReading, 1)
+  assert.deepEqual(snapshot.files.map((file) => file.name), ['a', 'b'])
+  assert.match(notices.find((notice) => notice.text.includes('280 MiB'))?.text ?? '', /2 件.*1 件/)
+
+  await new Promise((resolve) => setTimeout(resolve, 50)) // Background storage is unavailable here and reports it.
+  notices.length = 0
+  await actions.uploadFiles([browserFile('huge', MAX_STORED_FILE_BYTES + 1)] as unknown as FileList)
+  assert.equal(snapshot.files.length, 2)
+  const rejected = notices.filter((notice) => notice.text.includes('280 MiB'))
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0]?.tone, 'error')
 })
 
 function makeTestFile(options: {

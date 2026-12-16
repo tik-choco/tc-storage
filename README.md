@@ -21,6 +21,18 @@ The app provides a drive-like interface for files and folders.
 - Show share links as QR codes.
 - Receive pending folder shares and save them into the workspace.
 
+## Sending Large Files
+
+"Send device files" transfers files directly to another device without adding them to TC Storage.
+
+- Files are read, encrypted, sent, and written to disk in small pieces, so memory use does not grow with the file size.
+- If the connection drops, the transfer continues from the last received piece as long as both pages stay open. Reloading or closing either page ends the transfer.
+- Every file is checked with SHA-256 before it is released to the receiver.
+- The receiver needs enough free disk space. Without disk access, the limit is 200 MiB.
+- Files added to a TC Storage folder are still processed in memory and are limited to 280 MiB each.
+
+`scripts/handoff-large.mjs` checks this path in real browsers with synthetic files.
+
 ## Folder Sync
 
 - Sync shared folder changes with connected peers.
