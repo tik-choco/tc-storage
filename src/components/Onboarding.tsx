@@ -13,6 +13,8 @@ import {
   UserRound,
   X,
 } from 'lucide-preact'
+import { resolveLocale } from '@tik-choco/mistvault'
+import { onboardingText } from './onboardingText.js'
 
 // First-run wizard shown as a modal overlay: welcome -> profile -> data
 // storage notice -> feature tour. Every step is skippable, and closing at
@@ -26,6 +28,8 @@ function inputValue(event: Event): string {
 }
 
 export function Onboarding(props: { initialProfileName: string; onSaveProfileName: (name: string) => void; onClose: () => void }) {
+  const locale = resolveLocale()
+  const t = onboardingText(locale)
   const [step, setStep] = useState(0)
   const [profileName, setProfileName] = useState(props.initialProfileName)
 
@@ -37,8 +41,8 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
 
   return (
     <div class="ob-overlay">
-      <div class="ob-card" role="dialog" aria-modal="true" aria-label="はじめてのセットアップ">
-        <button class="ob-close" type="button" onClick={props.onClose} title="閉じる" aria-label="閉じる">
+      <div class="ob-card" role="dialog" aria-modal="true" lang={locale} aria-label={t.dialogLabel}>
+        <button class="ob-close" type="button" onClick={props.onClose} title={t.close} aria-label={t.close}>
           <X size={18} />
         </button>
 
@@ -47,11 +51,11 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
             <div class="ob-hero">
               <HardDrive size={36} />
             </div>
-            <h2 class="ob-title">tc-storage へようこそ</h2>
+            <h2 class="ob-title">{t.welcomeTitle}</h2>
             <p class="ob-text">
-              tc-storage は、ローカルファーストな P2P ドライブです。ファイルはサーバーには保存されず、このブラウザの中に保存されます。
+              {t.welcomeBody}
             </p>
-            <p class="ob-text">共有相手とは暗号化された状態で直接同期されるので、あなたのファイルは常にあなたの手元にあります。</p>
+            <p class="ob-text">{t.welcomeSync}</p>
           </div>
         )}
 
@@ -59,15 +63,15 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
           <div class="ob-body">
             <div class="ob-step-head">
               <UserRound size={22} />
-              <h2 class="ob-title">プロフィールを設定</h2>
+              <h2 class="ob-title">{t.profileTitle}</h2>
             </div>
-            <p class="ob-text">表示名は、ファイルやフォルダを共有した相手にあなたを示すために使われます。</p>
+            <p class="ob-text">{t.profileBody}</p>
             <div class="ob-field">
-              <label class="ob-label">表示名</label>
+              <label class="ob-label">{t.displayName}</label>
               <input
                 class="ob-input"
                 type="text"
-                placeholder="例: たろう"
+                placeholder={t.displayNameExample}
                 value={profileName}
                 onInput={(e) => setProfileName(inputValue(e))}
                 onKeyDown={(e) => {
@@ -82,15 +86,15 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
           <div class="ob-body">
             <div class="ob-step-head">
               <ShieldCheck size={22} />
-              <h2 class="ob-title">データはこのブラウザに保存されます</h2>
+              <h2 class="ob-title">{t.dataTitle}</h2>
             </div>
             <div class="ob-callout ob-callout-warn">
               <AlertTriangle size={18} />
               <span>
-                ファイルはこのブラウザの localStorage に保存されます。サイトデータを削除すると失われるので、大切なファイルはダウンロードしてバックアップを取っておいてください。
+                {t.dataWarning}
               </span>
             </div>
-            <p class="ob-text">共有リンクや QR コードには復号鍵が含まれています。渡す相手には十分注意してください。</p>
+            <p class="ob-text">{t.keyNotice}</p>
           </div>
         )}
 
@@ -98,7 +102,7 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
           <div class="ob-body">
             <div class="ob-step-head">
               <Sparkles size={22} />
-              <h2 class="ob-title">準備完了！</h2>
+              <h2 class="ob-title">{t.doneTitle}</h2>
             </div>
             <ul class="ob-feature-list">
               <li>
@@ -106,8 +110,8 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
                   <Upload size={16} />
                 </span>
                 <div>
-                  <strong>アップロードとフォルダ整理</strong>
-                  <span>ドラッグ&ドロップでファイルを取り込み、フォルダで整理できます</span>
+                  <strong>{t.uploadTitle}</strong>
+                  <span>{t.uploadBody}</span>
                 </div>
               </li>
               <li>
@@ -115,8 +119,8 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
                   <QrCode size={16} />
                 </span>
                 <div>
-                  <strong>共有リンクと QR コード</strong>
-                  <span>ファイルやフォルダを暗号化されたリンクで共有できます</span>
+                  <strong>{t.shareTitle}</strong>
+                  <span>{t.shareBody}</span>
                 </div>
               </li>
               <li>
@@ -124,8 +128,8 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
                   <RefreshCw size={16} />
                 </span>
                 <div>
-                  <strong>P2P フォルダ同期</strong>
-                  <span>接続中のピアとフォルダを自動的に同期します</span>
+                  <strong>{t.syncTitle}</strong>
+                  <span>{t.syncBody}</span>
                 </div>
               </li>
               <li>
@@ -133,12 +137,12 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
                   <ShieldCheck size={16} />
                 </span>
                 <div>
-                  <strong>DID アイデンティティ</strong>
-                  <span>Ed25519 による自己認証型の ID であなたを証明します</span>
+                  <strong>{t.didTitle}</strong>
+                  <span>{t.didBody}</span>
                 </div>
               </li>
             </ul>
-            <p class="ob-text ob-text-subtle">それでは、tc-storage をお楽しみください！</p>
+            <p class="ob-text ob-text-subtle">{t.enjoy}</p>
           </div>
         )}
 
@@ -152,36 +156,36 @@ export function Onboarding(props: { initialProfileName: string; onSaveProfileNam
             {step > 0 && step < 3 && (
               <button class="ob-btn" type="button" onClick={() => setStep(step - 1)}>
                 <ArrowLeft size={16} />
-                戻る
+                {t.back}
               </button>
             )}
             {step === 0 && (
               <button class="ob-btn ob-btn-accent" type="button" onClick={() => setStep(1)}>
-                はじめる
+                {t.start}
                 <ArrowRight size={16} />
               </button>
             )}
             {step === 1 && (
               <>
                 <button class="ob-btn ob-btn-ghost" type="button" onClick={() => setStep(2)}>
-                  あとで設定する
+                  {t.later}
                 </button>
                 <button class="ob-btn ob-btn-accent" type="button" onClick={handleSaveProfileName}>
-                  保存して次へ
+                  {t.saveNext}
                   <ArrowRight size={16} />
                 </button>
               </>
             )}
             {step === 2 && (
               <button class="ob-btn ob-btn-accent" type="button" onClick={() => setStep(3)}>
-                次へ
+                {t.next}
                 <ArrowRight size={16} />
               </button>
             )}
             {step === 3 && (
               <button class="ob-btn ob-btn-accent" type="button" onClick={props.onClose}>
                 <Check size={16} />
-                完了
+                {t.finish}
               </button>
             )}
           </div>

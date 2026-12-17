@@ -9,6 +9,7 @@ import { resolveLocale } from '@tik-choco/mistvault'
 import { VaultPanel } from '@tik-choco/mistvault/preact'
 import '@tik-choco/mistvault/ui.css'
 import { ConnectionStatus } from './ConnectionStatus.js'
+import { onboardingText } from './onboardingText.js'
 import { vault } from '../vault/index.js'
 import { clearVaultLink, pendingVaultCode, subscribeVaultLinks } from '../vault/link.js'
 import { vaultText } from '../vault/i18n.js'
@@ -78,7 +79,7 @@ export function SettingsPanel(props: {
       </button>
       <button type="button" class="wide" onClick={() => { requestOnboarding(); props.onClose() }}>
         <Sparkles size={17} />
-        <span>セットアップガイドを開く</span>
+        <span>{onboardingText(locale).open}</span>
       </button>
       <div class="joined-rooms">
         <span class="section-label">Joined shared rooms</span>
