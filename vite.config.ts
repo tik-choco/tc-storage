@@ -93,6 +93,34 @@ function mistGuestStoragePlugin(): Plugin {
   }
 }
 
+// GitHub Pages cannot send response headers, so the policy ships as a <meta> tag.
+// Build only: the dev server relies on inline scripts.
+// - 'wasm-unsafe-eval': mistlib is WebAssembly. It does not allow JavaScript eval.
+// - worker-src blob: mistlib hashes storage blocks in a worker created from a Blob.
+//   'self' covers the pdf.js and OPFS workers and the service worker.
+const contentSecurityPolicy = [
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+].join('; ')
+
+function contentSecurityPolicyPlugin(): Plugin {
+  return {
+    name: 'tc-storage:content-security-policy',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      // Prepended so the policy is active before any script is discovered.
+      handler: () => [{
+        tag: 'meta',
+        attrs: { 'http-equiv': 'Content-Security-Policy', content: contentSecurityPolicy },
+        injectTo: 'head-prepend',
+      }],
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const hmrEnabled = env.VITE_HMR_ENABLED !== 'false'
@@ -125,6 +153,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       !hmrEnabled && noopViteHmrClientPlugin(),
       mistGuestStoragePlugin(),
+      contentSecurityPolicyPlugin(),
       preact(),
     ].filter(Boolean),
     server: {

@@ -53,6 +53,7 @@ Install with `npm ci`; development and production builds no longer fetch or buil
 - The app uses local browser storage for the workspace state.
 - Files and shared folders are handled with encryption keys.
 - Each local user has a DID-based identity.
+- Production builds include a Content Security Policy that blocks inline scripts, `eval`, plugins, and scripts from other origins.
 
 ## Copyright And Acceptable Use
 
