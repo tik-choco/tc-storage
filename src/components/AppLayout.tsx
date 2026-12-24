@@ -108,7 +108,11 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           file={c.selectedPreviewFile}
           files={c.previewFilesWithContent}
           index={c.selectedFileIndex}
+          canLoadFile={c.canResolveFileContent}
+          loadFailureByFileId={c.fileLoadFailures}
           loadingProgressByFileId={c.fileLoadProgress}
+          onRetryLoad={(file) => void c.retryFileContent(file)}
+          onOpenNetworkSettings={() => { c.setExpandedPreviewOpen(false); c.openSettings() }}
           loadingProgress={c.selectedPreviewProgress}
           total={c.previewFiles.length}
           onClose={() => c.setExpandedPreviewOpen(false)}

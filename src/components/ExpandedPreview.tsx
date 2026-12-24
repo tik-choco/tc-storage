@@ -309,6 +309,7 @@ export function ExpandedPreview(props: ExpandedPreviewProps) {
         flowEnabled, flowFiles, flowItemRefs, flowListStyle, handleMouseDown, handleMouseMove,
         handleTouchEnd, handleTouchMove, handleTouchStart, handleWheel, imageStyle, index: props.index,
         loadingProgress: props.loadingProgress, loadingProgressByFileId: props.loadingProgressByFileId,
+        loadFailureByFileId: props.loadFailureByFileId, canLoadFile: props.canLoadFile, onRetryLoad: props.onRetryLoad, onOpenNetworkSettings: props.onOpenNetworkSettings,
         mode, onClose: props.onClose, onDownload: props.onDownload, onNext: props.onNext,
         onPrevious: props.onPrevious, onSaveText: props.onSaveText, onSendFileToApp: props.onSendFileToApp, setMode, total: props.total,
       }}

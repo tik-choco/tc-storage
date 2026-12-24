@@ -36,7 +36,7 @@ interface FileContentOptions {
   hasEscrowContent?: (file: FileRecord) => boolean
   loadEscrowContent?: (file: FileRecord) => Promise<string>
   failDownloadProgress: (requestId: number) => void
-  failFileLoadProgress: (fileId: string) => void
+  failFileLoadProgress: (fileId: string, error?: unknown) => void
   fileContentCacheRef: MutableRef<Record<string, string>>
   fileContentFailuresRef?: MutableRef<Record<string, FileContentFailure>>
   fileContentLoadsRef: MutableRef<Partial<Record<string, Promise<string>>>>
@@ -260,7 +260,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
         if (fileContentLoadsRef.current[loadKey] === promise) delete fileContentLoadsRef.current[loadKey]
       }
     } catch (error) {
-      if (progressFileId) failFileLoadProgress(progressFileId)
+      if (progressFileId) failFileLoadProgress(progressFileId, error)
       const errorKind = contentErrorKind(error)
       rememberContentFailure(file, errorKind)
       if (!options.suppressRepairRequest) requestFileContentRepair(file, errorKind)

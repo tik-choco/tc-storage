@@ -28,7 +28,8 @@ import { createVrsns2CatalogOutboxActions } from './appVrsns2CatalogOutbox.js'
 import { createVrsns2SpaceInboxActions, vrsns2SpaceInboxTopic } from './appVrsns2SpaceInbox.js'
 import { browserSortModeKey, browserViewModeKey, requiresLargeDownloadConfirmation } from './appUtils.js'
 import { readShared, subscribeShared } from '../storage/sharedBus.js'
-import { activeFiles, activeFolders, childFolders, filesInFolder } from '../storage/domain.js'
+import { activeFiles, activeFolders, childFolders, filesInFolder, type FileRecord } from '../storage/domain.js'
+import { fetchErrorNotice } from '../util/fetchErrors.js'
 import { markOnboardingDone, subscribeOnboardingRequests } from '../storage/onboarding.js'
 import { applyThemePreference, saveThemePreference } from '../storage/theme.js'
 import { isEd25519DidKey } from '../crypto/didIdentity.js'
@@ -321,6 +322,19 @@ export function useAppController() {
   // look like a genuinely empty folder.
   const folderFetchState = deriveFolderFetchState({ folderId: currentFolder?.id ?? null, hasVisibleItems: folderRows.length + fileRows.length > 0, pendingShares, shareImportProgress, peerCount: network.state.peers.length })
 
+  async function retryFileContent(file: FileRecord): Promise<void> {
+    const current = snapshotRef.current.files.find((item) => item.id === file.id && !item.deletedAt)
+    if (!current) return
+    try {
+      await fileContent.ensureFileContent(current, { trackProgress: true })
+    } catch (error) {
+      // An imported note may still have its body in tc-note's own block.
+      const notes = readShared(noteDocIndexTopic)
+      if (notes && await noteDocInbox.restoreFromIndex(notes, current.id)) return
+      setNotice(fetchErrorNotice(error, 'ファイル本文', 'ファイル本文を取得できませんでした'))
+    }
+  }
+
   function retryFolderFetch(): void {
     const folderId = currentFolder?.id
     if (!folderId) return
@@ -416,6 +430,9 @@ export function useAppController() {
     dropTargetFolderId,
     endItemDrag: dragDrop.endItemDrag,
     expandedPreviewOpen,
+    canResolveFileContent: fileContent.canResolveFileContent,
+    retryFileContent,
+    fileLoadFailures: transfer.fileLoadFailures,
     fileLoadProgress: transfer.fileLoadProgress,
     fileDataUrls,
     fileRows,

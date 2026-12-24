@@ -253,3 +253,20 @@
   display: grid;
   gap: 12px;
 }
+
+.preview-load-failure {
+  align-self: center;
+  padding: 24px;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+.preview-load-failure strong {
+  color: #fff;
+}
+
+.preview-load-failure details {
+  max-width: 460px;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}

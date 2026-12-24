@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
+import type { FileLoadFailure } from '../app/fileContentFailure.js'
 import type { ProgressStatus } from '../app/appTypes.js'
 import { formatBytes, type FileRecord } from '../storage/domain.js'
 import type { HandoffApp } from '../storage/fileHandoff.js'
@@ -26,13 +27,17 @@ interface ExpandedPreviewShellProps {
   handleWheel: (event: WheelEvent) => void
   imageStyle?: Record<string, string | undefined>
   index: number
+  canLoadFile: (file: FileRecord) => boolean
+  loadFailureByFileId: Record<string, FileLoadFailure>
   loadingProgress?: ProgressStatus
   loadingProgressByFileId: Record<string, ProgressStatus>
   mode: 'single' | 'flow'
   onClose: () => void
   onDownload: (file: FileRecord) => void | Promise<void>
   onNext: () => void
+  onOpenNetworkSettings: () => void
   onPrevious: () => void
+  onRetryLoad: (file: FileRecord) => void
   onSaveText?: (file: FileRecord, text: string) => Promise<void>
   onSendFileToApp?: (file: FileRecord, app: HandoffApp) => Promise<void>
   setMode: (mode: 'single' | 'flow') => void
@@ -56,6 +61,13 @@ export function ExpandedPreviewShell(props: ExpandedPreviewShellProps) {
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current)
     }
   }, [])
+
+  const loadProps = (file: FileRecord) => ({
+    canLoad: props.canLoadFile(file),
+    loadFailure: props.loadFailureByFileId[file.id],
+    onOpenNetworkSettings: props.onOpenNetworkSettings,
+    onRetryLoad: props.onRetryLoad,
+  })
 
   return (
     <section class={`preview-modal ${props.canZoom ? 'zoomable' : ''} ${props.flowEnabled ? 'flow-mode' : ''} ${idle ? 'idle' : ''}`} role="dialog" aria-modal="true" aria-label={props.file.name} onClick={props.closeFromEmptySpace}>
@@ -99,12 +111,12 @@ export function ExpandedPreviewShell(props: ExpandedPreviewShellProps) {
                 key={file.id}
                 ref={(element) => { props.flowItemRefs.current[file.id] = element }}
               >
-                <PreviewContent file={file} loadingProgress={props.loadingProgressByFileId[file.id] ?? 0} expanded />
+                <PreviewContent file={file} loadingProgress={props.loadingProgressByFileId[file.id]} {...loadProps(file)} expanded />
               </article>
             ))}
           </div>
         ) : (
-          <PreviewContent file={props.file} loadingProgress={props.loadingProgress} expanded imageStyle={props.imageStyle} zoomable={props.canZoom} onSaveText={props.onSaveText} onSendFileToApp={props.onSendFileToApp} />
+          <PreviewContent file={props.file} loadingProgress={props.loadingProgress} {...loadProps(props.file)} expanded imageStyle={props.imageStyle} zoomable={props.canZoom} onSaveText={props.onSaveText} onSendFileToApp={props.onSendFileToApp} />
         )}
       </div>
       {props.flowEnabled ? null : <button class="preview-nav next" onClick={props.onNext} disabled={!props.canNavigate} title="Next file"><ChevronRight size={26} /></button>}

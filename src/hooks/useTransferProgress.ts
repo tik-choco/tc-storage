@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks'
 import type { DownloadProgress, ProgressStatus } from '../app/appTypes.js'
+import { makeFileLoadFailure, type FileLoadFailure } from '../app/fileContentFailure.js'
 import type { FileRecord } from '../storage/domain.js'
 import { withoutRecordKey } from '../app/appUtils.js'
 
@@ -8,6 +9,7 @@ type DownloadTarget = Pick<FileRecord, 'id' | 'name'>
 export function useTransferProgress() {
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null)
   const [fileLoadProgress, setFileLoadProgress] = useState<Record<string, ProgressStatus>>({})
+  const [fileLoadFailures, setFileLoadFailures] = useState<Record<string, FileLoadFailure>>({})
   const downloadRequestRef = useRef(0)
 
   function startDownloadProgress(file: DownloadTarget, cached: boolean): number {
@@ -39,6 +41,7 @@ export function useTransferProgress() {
   }
 
   function startFileLoadProgress(file: FileRecord): string {
+    setFileLoadFailures((current) => withoutRecordKey(current, file.id))
     setFileLoadProgress((current) => ({ ...current, [file.id]: { label: 'Loading' } }))
     return file.id
   }
@@ -47,14 +50,17 @@ export function useTransferProgress() {
     setFileLoadProgress((current) => withoutRecordKey(current, fileId))
   }
 
-  function failFileLoadProgress(fileId: string): void {
-    window.setTimeout(() => setFileLoadProgress((current) => withoutRecordKey(current, fileId)), 650)
+  // Cleared at once: a delayed clear could remove the progress of a retry started meanwhile.
+  function failFileLoadProgress(fileId: string, error?: unknown): void {
+    setFileLoadProgress((current) => withoutRecordKey(current, fileId))
+    setFileLoadFailures((current) => ({ ...current, [fileId]: makeFileLoadFailure(error) }))
   }
 
   return {
     downloadProgress,
     failDownloadProgress,
     failFileLoadProgress,
+    fileLoadFailures,
     fileLoadProgress,
     finishDownloadProgress,
     finishFileLoadProgress,

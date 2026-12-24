@@ -54,6 +54,7 @@ import { generateFolderKey } from '../crypto/folderKeys.js'
 import { stampFilePatch } from '../storage/crdt.js'
 import {
   addActivity,
+  fileContentIdentity,
   makeFileFromDataUrl,
   makeFolder,
   makeId,
@@ -98,6 +99,8 @@ interface NoteDocInboxOptions {
   folderKeysRef: MutableRef<Record<string, string>>
   setFolderKeys: SetState<Record<string, string>>
   setFileContentCache: SetState<Record<string, string>>
+  fetchNote?: typeof fetchNoteBytes
+  saveEncryptedFile?: typeof saveEncryptedFileToMist
 }
 
 /** Strips characters that are invalid in Windows filenames and trims whitespace, falling back to a placeholder for an empty title. */
@@ -177,6 +180,9 @@ async function fetchNoteBytes(cid: string, nodeId: string): Promise<Uint8Array |
 
 export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
   const { snapshotRef, setSnapshot, settingsRef, folderKeysRef, setFolderKeys, setFileContentCache } = options
+  const { fetchNote = fetchNoteBytes, saveEncryptedFile = saveEncryptedFileToMist } = options
+  // Files whose first encrypted store has not settled yet; they legitimately have no lastCid.
+  const storing = new Set<string>()
   // Serialize imports: several bus channels can fire for one update, and
   // storage_get/mist storage_add are async, so we must not process the same
   // entries concurrently.
@@ -261,11 +267,14 @@ export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
     if (!folder) return
     const passphrase = folderPassphrase(folderId)
     const settings = settingsRef.current
+    storing.add(file.id)
     try {
-      const cid = await saveEncryptedFileToMist({ folder, file, passphrase, originNode: settings.nodeId, runtimeNodeId: settings.nodeId })
+      const cid = await saveEncryptedFile({ folder, file, passphrase, originNode: settings.nodeId, runtimeNodeId: settings.nodeId })
       patchFileInSnapshot(file.id, { lastCid: cid }, new Date().toISOString())
     } catch (error) {
       debugWarn('note-doc-inbox', 'background mist storage failed for note file', { fileId: file.id, error: describeError(error, 'unknown error') })
+    } finally {
+      storing.delete(file.id)
     }
   }
 
@@ -291,7 +300,7 @@ export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
     return file.id
   }
 
-  async function replaceNoteContent(entry: NoteDocIndexEntry, bytes: Uint8Array, previousFile: FileRecord, folderId: string): Promise<string> {
+  async function replaceNoteContent(entry: NoteDocIndexEntry, bytes: Uint8Array, previousFile: FileRecord): Promise<string> {
     const now = new Date().toISOString()
     const checksum = await sha256Hex(bytes)
     const dataUrl = `data:text/markdown;base64,${bytesToBase64(bytes)}`
@@ -304,8 +313,37 @@ export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
       version: previousFile.version + 1,
       lastCid: undefined,
     }, now)
-    if (patched) void storeFileInMistBackground({ ...patched, dataUrl }, folderId)
+    // The user may have moved the file: encrypt with the key of the folder it is in now.
+    if (patched) void storeFileInMistBackground({ ...patched, dataUrl }, patched.folderId)
     return previousFile.id
+  }
+
+  /** Stores an unchanged note's body again when this app's own copy is missing: its first store never
+   * finished (tab closed, write failed) or its block is gone. The note's cid is unchanged in both
+   * cases, so the normal import would skip it forever. Returns whether the body was found. */
+  async function restoreMissingBody(entry: NoteDocIndexEntry, file: FileRecord): Promise<boolean> {
+    const bytes = await fetchNote(entry.cid, settingsRef.current.nodeId)
+    // A different checksum means the file was edited here; the note is not its body anymore.
+    if (!bytes || await sha256Hex(bytes) !== file.checksum) return false
+    const dataUrl = `data:${file.mimeType};base64,${bytesToBase64(bytes)}`
+    setFileContentCache((current) => ({ ...current, [fileContentIdentity(file)]: dataUrl }))
+    await storeFileInMistBackground({ ...file, dataUrl }, file.folderId)
+    return true
+  }
+
+  /** Restores one imported file from the note it came from, for a user-requested retry. */
+  function restoreFromIndex(record: SharedRecord, fileId: string): Promise<boolean> {
+    const restored = inFlight.then(async () => {
+      const state = loadImportedNoteState()
+      const entry = parseNoteDocEntries(record.meta).find((item) => {
+        const imported = state.get(item.id)
+        return imported?.fileId === fileId && imported.cid === item.cid
+      })
+      const file = snapshotRef.current.files.find((item) => item.id === fileId && !item.deletedAt)
+      return Boolean(entry && file && !storing.has(fileId) && await restoreMissingBody(entry, file))
+    }).catch(() => false)
+    inFlight = restored.then(() => {})
+    return restored
   }
 
   async function runImport(record: SharedRecord): Promise<void> {
@@ -319,13 +357,17 @@ export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
       const existing = state.get(entry.id)
       // Same cid as last time: nothing changed. This also means a file the
       // user deleted stays deleted until the note is edited again.
-      if (existing && existing.cid === entry.cid) continue
-      const bytes = await fetchNoteBytes(entry.cid, nodeId)
+      if (existing && existing.cid === entry.cid) {
+        const file = snapshotRef.current.files.find((item) => item.id === existing.fileId && !item.deletedAt)
+        if (file && !file.lastCid && !storing.has(file.id)) await restoreMissingBody(entry, file)
+        continue
+      }
+      const bytes = await fetchNote(entry.cid, nodeId)
       if (!bytes) continue // transient failure: leave untouched, retry next event/mount
       folderId ??= ensureFolderId()
       const previousFile = existing ? snapshotRef.current.files.find((item) => item.id === existing.fileId) : undefined
       const fileId = existing && previousFile && !previousFile.deletedAt
-        ? await replaceNoteContent(entry, bytes, previousFile, folderId)
+        ? await replaceNoteContent(entry, bytes, previousFile)
         : await importNote(entry, bytes, folderId)
       state.set(entry.id, { cid: entry.cid, fileId })
       dirty = true
@@ -338,7 +380,7 @@ export function createNoteDocInboxActions(options: NoteDocInboxOptions) {
     inFlight = inFlight.then(() => runImport(record)).catch(() => {})
   }
 
-  return { importFromIndex }
+  return { importFromIndex, restoreFromIndex }
 }
 
 export { noteDocIndexTopic }
