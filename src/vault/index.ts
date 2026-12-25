@@ -1,18 +1,32 @@
-import { createVault, type VaultController } from '@tik-choco/mistvault'
+import { createVault, type EscrowTransport, type VaultController, type VaultView } from '@tik-choco/mistvault'
+import type { FileRecord } from '../storage/domain.js'
+import { bytesToDataUrl } from '../storage/fileIO.js'
 import { createVaultAdapter } from './adapter.js'
 import { appRoomConflict } from './host.js'
+import { fetchVaultFile, omittedFiles, onDemandParts, vaultDestination } from './onDemand.js'
+import { parts } from './parts.js'
 import { createVaultTransport } from './transport.js'
 
-const controller = createVault({
-  adapter: createVaultAdapter(),
-  transport: () => createVaultTransport(),
-})
+// Opening a file joins the same room as the vault session, so both share one reference-counted transport.
+let shared: EscrowTransport | undefined
+const transport = () => shared ??= createVaultTransport()
+
+const controller = createVault({ adapter: createVaultAdapter(onDemandParts(parts)), transport })
+
+const visible = (view: VaultView): VaultView => view.parts.omitted
+  ? { ...view, parts: { ...view.parts, omitted: omittedFiles().length } } : view
 
 export const vault: VaultController = {
   ...controller,
+  getView: () => visible(controller.getView()),
+  subscribe: cb => controller.subscribe(view => cb(visible(view))),
   configure(mode, room) {
     // Reject a collision before publishing a custom room to every sibling app.
     if (mode === 'custom' && room && appRoomConflict(room)) return false
     return controller.configure(mode, room)
   },
 }
+
+/** Includes files that are too large, so opening one explains where it is. */
+export const canLoadVaultFile = () => Boolean(vaultDestination())
+export const loadVaultFile = async (file: FileRecord) => bytesToDataUrl(await fetchVaultFile(transport(), file), file.mimeType)

@@ -6,6 +6,8 @@ import { filesInFolder, formatBytes, type FileRecord, type FolderRecord } from '
 import { dateLabel } from '../util/format.js'
 import { folderContentProgress } from './browserProgressUtils.js'
 import type { DraftFolderProps } from './BrowserTableTypes.js'
+import { FilePlacementBadge } from './FilePlacementBadge.js'
+import type { FilePlacement } from '../vault/placement.js'
 import { DraftFolderInput } from './DraftFolderInput.js'
 import { ProgressIndicator } from './ProgressIndicator.js'
 
@@ -158,6 +160,7 @@ export function FileRow(props: {
   busy: boolean
   dragItem: BrowserDragItem | null
   file: FileRecord
+  placement?: FilePlacement
   progress?: ProgressStatus
   reorderTarget: BrowserReorderTarget | null
   selected: boolean
@@ -199,7 +202,8 @@ export function FileRow(props: {
           <span>{props.file.name}</span>
         </button>
       </div>
-      <span class="status-cell">{props.progress ? <ProgressIndicator className="row-progress" progress={props.progress} /> : <><ShieldCheck size={15} />v{props.file.version}</>}</span>
+      {props.placement && !props.progress ? <FilePlacementBadge placement={props.placement} />
+        : <span class="status-cell">{props.progress ? <ProgressIndicator className="row-progress" progress={props.progress} /> : <><ShieldCheck size={15} />v{props.file.version}</>}</span>}
       <span>{formatBytes(props.file.size)}</span>
       <span>{dateLabel(props.file.updatedAt)}</span>
       <span class="row-actions">

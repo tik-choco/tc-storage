@@ -87,3 +87,6 @@ export function pendingShareKey(share: Pick<PendingShare, 'cid' | 'fileId' | 'fo
   if (share.type === 'file-share' && share.fileId) return `${share.roomId}:file:${share.fileId}`
   return `${share.roomId}:${share.type}`
 }
+
+/** Whether this device keeps an item ready without a connection. `inherited` comes from a parent folder. */
+export type KeepOffline = { on: boolean; inherited: boolean }

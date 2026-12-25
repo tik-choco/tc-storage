@@ -342,3 +342,81 @@
     transform: translate(-50%, -50%) scale(1);
   }
 }
+
+.trash-popover {
+  width: min(440px, calc(100vw - 28px));
+}
+
+.trash-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.trash-list {
+  display: grid;
+  gap: 2px;
+  max-height: min(52dvh, 440px);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.trash-item {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-subtle);
+}
+
+.trash-item strong,
+.trash-item div span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-item strong {
+  color: var(--text-h);
+  font-size: 13px;
+}
+
+.trash-item div span {
+  margin-top: 2px;
+  font-size: 12px;
+}
+
+.trash-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.trash-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.trash-actions button.danger {
+  border-color: currentColor;
+  color: var(--danger);
+}
+
+@media (max-width: 760px) {
+  /* Keep the last action above the status bar. */
+  .confirm-popover.trash-popover.centered-popover {
+    bottom: calc(44px + env(safe-area-inset-bottom));
+  }
+}

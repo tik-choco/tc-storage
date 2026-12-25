@@ -52,7 +52,7 @@ interface Options {
   setFileContentCache: SetState<Record<string, string>>
   setSnapshot: SetState<StorageSnapshot>
   setFolderKeys: SetState<Keys>
-  ensureFileContent(file: FileRecord): Promise<FileRecord>
+  ensureFileContent(file: FileRecord, options?: { fromVault?: boolean }): Promise<FileRecord>
   hasPinnedFileContent(file: FileRecord): Promise<boolean>
   roomIds: string[]
   nodeId: string
@@ -89,7 +89,8 @@ export function createWorkspaceVaultHost(latest: MutableRef<Options>): VaultHost
       setSnapshot(next)
     },
     async readFileBytes(file) {
-      const loaded = await latest.current.ensureFileContent(file)
+      // Bytes offered to the vault must come from this device, not from the vault itself.
+      const loaded = await latest.current.ensureFileContent(file, { fromVault: false })
       if (!loaded.dataUrl) throw new Error(vaultText().missing)
       return dataUrlToBytes(loaded.dataUrl)
     },
@@ -105,6 +106,8 @@ export function createWorkspaceVaultHost(latest: MutableRef<Options>): VaultHost
       }
       return false
     },
+    mayHaveFileBytes: file => Boolean(file.dataUrl || file.lastCid || fileContentCacheRef.current[fileContentIdentity(file)] ||
+      fileContentCacheRef.current[file.id] || restoredFileCid(file, folderKeysRef.current[file.folderId])),
     async installFileBytes(file, bytes) {
       const passphrase = folderKeysRef.current[file.folderId]
       const folder = snapshotRef.current.folders.find(f => f.id === file.folderId)

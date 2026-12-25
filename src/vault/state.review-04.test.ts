@@ -25,7 +25,7 @@ it('can restore a checkpoint it reported saved for a locally accepted folder nam
     const host: VaultHost = { getSnapshot: () => initial,
       snapshot: () => projectWorkspace(initial, {}),
       applyWorkspace: (next) => { initial = applyWorkspace(initial, next) },
-      appRooms: () => [], readFileBytes: vi.fn(), hasFileBytes: vi.fn(), installFileBytes: vi.fn() }
+      appRooms: () => [], readFileBytes: vi.fn(), mayHaveFileBytes: () => false, hasFileBytes: vi.fn(), installFileBytes: vi.fn() }
     const off = registerVaultHost(host)
     const vault = createVault({ adapter: createVaultAdapter(), storage, transport: () => server.transport() })
     return { vault, host, stop() { vault.dispose(); off() } }

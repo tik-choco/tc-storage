@@ -8,6 +8,8 @@ export interface VaultHost {
   appRooms(): string[]
   readFileBytes(file: FileRecord): Promise<Uint8Array>
   hasFileBytes(file: FileRecord): Promise<boolean>
+  /** A quick check that does not confirm the stored copy. */
+  mayHaveFileBytes(file: FileRecord): boolean
   installFileBytes(file: FileRecord, bytes: Uint8Array): Promise<void>
 }
 
@@ -31,6 +33,7 @@ export function registerVaultHost(next: VaultHost) {
 export function withVaultHost<T>(run: (host: VaultHost) => T): T | Promise<T> {
   return host ? run(host) : new Promise<VaultHost>(resolve => waiting.add(resolve)).then(run)
 }
+export const currentVaultHost = () => host
 export const appRoomConflict = (id: string) => !host || host.appRooms().includes(id)
 export function subscribeVaultRooms(cb: () => void) { roomChanges.add(cb); return () => roomChanges.delete(cb) }
 export function notifyVaultRooms() { for (const cb of roomChanges) cb() }

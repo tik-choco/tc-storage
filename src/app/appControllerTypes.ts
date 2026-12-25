@@ -28,11 +28,14 @@ export type FolderStateAnnouncement = {
 }
 
 export interface FileContentActions {
+  /** Known locations other than the personal vault. Background loading is limited to these. */
   canResolveFileContent: (file: FileRecord) => boolean
+  /** Everything an explicit open can use, including the personal vault. */
+  canOpenFileContent: (file: FileRecord) => boolean
   hasPinnedFileContent: (file: FileRecord) => Promise<boolean>
   downloadFolderAsZip: (folder: FolderRecord) => Promise<void>
   downloadStoredFile: (file: FileRecord) => Promise<void>
-  ensureFileContent: (file: FileRecord, options?: { suppressRepairRequest?: boolean; trackProgress?: boolean }) => Promise<FileRecord>
+  ensureFileContent: (file: FileRecord, options?: { fromVault?: boolean; suppressRepairRequest?: boolean; trackProgress?: boolean }) => Promise<FileRecord>
   ensureFolderFilesStored: (folder: FolderRecord, filesForSave: FileRecord[], passphrase: string) => Promise<FileRecord[]>
   handleFileContentRepairRequest: (request: Pick<ShareEnvelope, 'cid' | 'fileId' | 'fileName' | 'folderId' | 'from'>) => void
   hasUntrustedFolderContent: (folderId: string) => boolean

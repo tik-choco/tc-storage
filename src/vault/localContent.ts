@@ -49,3 +49,6 @@ export function restoredFileCid(file: FileRecord, passphrase?: string): string |
 export function rememberRestoredFile(file: FileRecord, passphrase: string, cid: string) {
   localStorage.setItem(locator(file, passphrase), cid)
 }
+export function forgetRestoredFile(file: FileRecord, passphrase: string) {
+  try { localStorage.removeItem(locator(file, passphrase)) } catch { /* An unpinned CID is not used again. */ }
+}

@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronRight, Folder, Home, Moon, Settings, Sun, UserRound } from 'lucide-preact'
+import { ChevronDown, ChevronRight, Folder, Home, Moon, Settings, Sun, Trash2, UserRound } from 'lucide-preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import type { BrowserDragItem } from '../app/appTypes.js'
+import { trashText } from './trashText.js'
 import { childFolders, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
 
 export function Sidebar(props: {
@@ -17,6 +18,7 @@ export function Sidebar(props: {
   onMoveTargetDrop: (folderId: string | null, event: DragEvent) => void
   onOpenProfile: (anchor?: HTMLElement) => void
   onOpenSettings: (anchor?: HTMLElement) => void
+  onOpenTrash: () => void
   onSelectFolder: (folderId: string | null) => void
   onToggleTheme: () => void
 }) {
@@ -57,6 +59,9 @@ export function Sidebar(props: {
         </button>
         <button class="side-icon-button" onClick={(event) => props.onOpenSettings(event.currentTarget)} title="Settings">
           <Settings size={17} />
+        </button>
+        <button class="side-icon-button" onClick={props.onOpenTrash} title={trashText().title}>
+          <Trash2 size={17} />
         </button>
         <button class="side-icon-button" onClick={props.onToggleTheme} title={props.themePreference === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
           {props.themePreference === 'dark' ? <Sun size={17} /> : <Moon size={17} />}

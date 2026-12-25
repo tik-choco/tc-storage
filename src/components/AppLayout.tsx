@@ -7,6 +7,8 @@ import { Onboarding } from './Onboarding.js'
 import { ExpandedPreview, FileDetailPanel } from './Preview.js'
 import { ProfilePanel, SettingsPanel } from './SettingsPanels.js'
 import { Sidebar } from './Sidebar.js'
+import { TrashPanel } from './TrashPanel.js'
+import { trashText } from './trashText.js'
 import { TopSummary } from './TopSummary.js'
 import { QuickHandoffPanel } from './QuickHandoffPanel.js'
 import { DeviceSavePanel } from './DeviceSavePanel.js'
@@ -32,6 +34,7 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
         onMoveTargetDrop={c.handleMoveTargetDrop}
         onOpenProfile={c.openProfile}
         onOpenSettings={c.openSettings}
+        onOpenTrash={() => c.setTrashOpen(true)}
         onSelectFolder={c.selectFolder}
         onToggleTheme={c.toggleTheme}
       />
@@ -45,6 +48,7 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
           dropTargetFolderId={c.dropTargetFolderId}
           fileDataUrls={c.fileDataUrls}
           fileLoadProgress={c.fileLoadProgress}
+          filePlacements={c.filePlacements}
           fileRows={c.fileRows}
           folderNameDraft={c.folderNameDraft}
           folderRows={c.folderRows}
@@ -102,13 +106,14 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
       {renderSettingsPanel(c)}
       {renderFileDetailPanel(c)}
       {renderDeleteConfirmPanel(c)}
+      {renderTrashPanel(c)}
       {renderDownloadConfirmPanel(c)}
       {c.expandedPreviewOpen && c.selectedPreviewFile ? (
         <ExpandedPreview
           file={c.selectedPreviewFile}
           files={c.previewFilesWithContent}
           index={c.selectedFileIndex}
-          canLoadFile={c.canResolveFileContent}
+          canLoadFile={c.canOpenFileContent}
           loadFailureByFileId={c.fileLoadFailures}
           loadingProgressByFileId={c.fileLoadProgress}
           onRetryLoad={(file) => void c.retryFileContent(file)}
@@ -167,6 +172,8 @@ function renderFolderPanel(c: AppController) {
           }}
           onApproveAccess={(request) => void c.approveFolderAccess(request)}
           onCopy={c.copyText}
+          keepOffline={c.folderPanelFolder ? c.keepOfflineState(c.folderPanelFolder) : undefined}
+          onKeepOffline={(folder, on) => c.setKeepOffline(folder.id, on)}
           onDownloadFolder={c.requestDownloadFolder}
           onDeleteFolder={c.deleteCurrentFolder}
           onPatchFolder={c.patchCurrentFolder}
@@ -225,6 +232,9 @@ function renderFileDetailPanel(c: AppController) {
       <DraggablePopover className="file-detail-popover" position={c.popoverPositions.detail} onMove={(position) => c.movePopover('detail', position)}>
         <FileDetailPanel
           file={c.detailFileWithContent}
+          placement={c.filePlacements[c.detailFileWithContent.id]}
+          keepOffline={c.keepOfflineState({ id: c.detailFileWithContent.id, parentId: c.detailFileWithContent.folderId, size: c.detailFileWithContent.size })}
+          onKeepOffline={(file, on) => c.setKeepOffline(file.id, on)}
           busy={c.busy === `file-share-${c.detailFileWithContent.id}`}
           shareKey={c.fileShareKeys[c.detailFileWithContent.id] ?? ''}
           shareUrl={c.fileShareUrl}
@@ -249,6 +259,19 @@ function renderDeleteConfirmPanel(c: AppController) {
       <div class="floating-popover confirm-popover centered-popover" onMouseDown={(event) => event.stopPropagation()}>
         <div class="floating-popover-content">
         <DeleteConfirmPanel request={c.deleteRequest} onCancel={() => c.setDeleteRequest(null)} onConfirm={c.confirmDelete} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function renderTrashPanel(c: AppController) {
+  if (!c.trashOpen) return null
+  return (
+    <div class="floating-popover-layer" onMouseDown={() => c.setTrashOpen(false)}>
+      <div class="floating-popover confirm-popover trash-popover centered-popover" role="dialog" aria-modal="true" aria-label={trashText().title} onMouseDown={(event) => event.stopPropagation()}>
+        <div class="floating-popover-content">
+          <TrashPanel items={c.trashItems} onClose={() => c.setTrashOpen(false)} onPurge={c.purgeTrashItems} onRestore={c.restoreTrashItem} />
         </div>
       </div>
     </div>

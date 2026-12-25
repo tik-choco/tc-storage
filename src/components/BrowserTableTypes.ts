@@ -1,3 +1,4 @@
+import type { FilePlacement } from '../vault/placement.js'
 import type { BrowserDragItem, BrowserReorderTarget, BrowserViewMode, PendingShare, ProgressStatus, ShareImportProgress } from '../app/appTypes.js'
 import type { SelectionActions } from '../app/appSelectionActions.js'
 import type { FolderFetchState } from '../app/folderFetchState.js'
@@ -14,6 +15,7 @@ export type BrowserTableProps = {
   fileRows: FileRecord[]
   fileDataUrls: Record<string, string>
   fileLoadProgress: Record<string, ProgressStatus>
+  filePlacements?: Record<string, FilePlacement | undefined>
   folderRows: FolderRecord[]
   pendingFolderShares: PendingShare[]
   selection?: SelectionActions

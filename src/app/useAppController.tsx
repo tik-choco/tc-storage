@@ -20,13 +20,15 @@ import { createPapersBackupInboxActions, papersBackupTopic } from './appPapersBa
 import { createPeerActions } from './appPeerActions.js'
 import { createSelectionActions } from './appSelectionActions.js'
 import { createShareImportActions } from './appShareImportActions.js'
-import type { FetchFailure } from './appTypes.js'
+import type { FetchFailure, KeepOffline } from './appTypes.js'
+import { fitsVault } from '../vault/onDemand.js'
+import { vaultText } from '../vault/i18n.js'
 import { deriveFolderFetchState } from './folderFetchState.js'
 import { createTownBackupInboxActions, townBackupTopic } from './appTownBackupInbox.js'
 import { createTranslationsInboxActions, translationsInboxTopic } from './appTranslationsInbox.js'
 import { createVrsns2CatalogOutboxActions } from './appVrsns2CatalogOutbox.js'
 import { createVrsns2SpaceInboxActions, vrsns2SpaceInboxTopic } from './appVrsns2SpaceInbox.js'
-import { browserSortModeKey, browserViewModeKey, requiresLargeDownloadConfirmation } from './appUtils.js'
+import { browserSortModeKey, browserViewModeKey, nearestSharedAncestorFolder, requiresLargeDownloadConfirmation } from './appUtils.js'
 import { readShared, subscribeShared } from '../storage/sharedBus.js'
 import { activeFiles, activeFolders, childFolders, filesInFolder, type FileRecord } from '../storage/domain.js'
 import { fetchErrorNotice } from '../util/fetchErrors.js'
@@ -43,6 +45,12 @@ import { useProfileAvatarPicker } from '../hooks/useProfileAvatarPicker.js'
 import { useTransferProgress } from '../hooks/useTransferProgress.js'
 import { useDeviceSaveQueue } from '../hooks/useDeviceSaveQueue.js'
 import { useVaultLinkSettings } from '../vault/link.js'
+import { canLoadVaultFile, loadVaultFile, vault } from '../vault/index.js'
+import { isKeptOffline, setOfflineItem } from '../vault/offline.js'
+import { filePlacement, useOfflineItemsVersion, useVaultFiles, type FilePlacement } from '../vault/placement.js'
+import { createTrashActions } from './appTrashActions.js'
+import { listTrash } from '../storage/trash.js'
+import { loadMistModule } from '../storage/mistStorage.js'
 import { useHandoffIdentity, useQuickHandoff } from './useQuickHandoff.js'
 
 export function useAppController() {
@@ -123,7 +131,7 @@ export function useAppController() {
   const { setSnapshot, setFolderKeys } = useWorkspaceSetters(snapshotRef, writeSnapshot, folderKeysRef, writeFolderKeys)
 
   const peerActions = createPeerActions({ setFolderPeers, settingsRef })
-  const fileContent = createFileContentActions({ ...transfer, onDeviceSaveReady: deviceSaves.enqueue, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
+  const fileContent = createFileContentActions({ ...transfer, onDeviceSaveReady: deviceSaves.enqueue, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), hasVaultContent: canLoadVaultFile, loadVaultContent: loadVaultFile, fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
   const escrow = useFolderEscrow({ snapshot, folderKeys, pendingShares, roomIds, nodeId: settings.nodeId, connected: network.state.mode === 'mistlib', setSnapshot, ensureFileContent: fileContent.ensureFileContent })
   useWorkspaceVault({ snapshotRef, folderKeysRef, fileContentCacheRef, setFileContentCache, setSnapshot, setFolderKeys,
     ensureFileContent: fileContent.ensureFileContent, hasPinnedFileContent: fileContent.hasPinnedFileContent, roomIds, nodeId: settings.nodeId })
@@ -163,6 +171,34 @@ export function useAppController() {
   const fileHandoffActions = createFileHandoffActions({ ensureFileContent: fileContent.ensureFileContent, setNotice, settingsRef })
   const fileEditActions = createFileEditActions({ announceFolderChange: folderSync.announceFolderChange, folderKeysRef, scheduleFolderSync: folderSync.scheduleFolderSync, setFileContentCache, setFolderKeys, setNotice, setSnapshot, settingsRef, snapshotRef })
   const fileActions = createFileActions({ announceFolderChange: folderSync.announceFolderChange, currentFolderId, deleteFolder: folderActions.deleteFolder, deleteRequest, ensureFileContent: fileContent.ensureFileContent, fileShareKeys, folderKeysRef, folders, networkRef, scheduleFolderSync: folderSync.scheduleFolderSync, setBusy, setCurrentFolderId, setDeleteRequest, setDetailFileId, setFileContentCache, setFileShareKeys, setFolderKeys, setFolderPanelOpen, setNotice, setProfileOpen, setSelectedItems, setSettingsOpen, setSnapshot, settings, shareProfile, snapshot, snapshotRef })
+  const trashActions = createTrashActions({ announceFolderChange: folderSync.announceFolderChange, folderKeysRef, nodeId: settings.nodeId, scheduleFolderSync: folderSync.scheduleFolderSync, setFileContentCache, setNotice, setSnapshot, snapshotRef, unpinContent: async (cid) => (await loadMistModule()).storage_unpin(cid) })
+  const [trashOpen, setTrashOpen] = useState(false)
+  const trashItems = useMemo(() => trashOpen ? listTrash(snapshot) : [], [snapshot, trashOpen])
+
+  const vaultFiles = useVaultFiles(vault)
+  useOfflineItemsVersion()
+  const filePlacements = useMemo(() => {
+    const placements: Record<string, FilePlacement | undefined> = {}
+    if (!vaultFiles.active) return placements
+    for (const file of fileRows) {
+      const local = fileContent.canResolveFileContent(file)
+      placements[file.id] = filePlacement(file, { ...vaultFiles, local, shared: Boolean(nearestSharedAncestorFolder(snapshot, file.folderId)) })
+    }
+    return placements
+  }, [fileContentCache, fileRows, folderKeys, snapshot, vaultFiles])
+
+  /** Undefined while there is no vault to download from. */
+  function keepOfflineState(item: { id: string; parentId: string | null; size?: number }): KeepOffline | undefined {
+    if (!vaultFiles.active || item.size !== undefined && !fitsVault({ size: item.size })) return undefined
+    const inherited = isKeptOffline({ id: '', folderId: item.parentId ?? '' }, snapshot.folders)
+    return { on: inherited || isKeptOffline({ id: item.id, folderId: '' }, snapshot.folders), inherited }
+  }
+
+  function setKeepOffline(id: string, on: boolean): void {
+    if (!setOfflineItem(id, on)) return setNotice({ tone: 'error', text: vaultText().persistWorkspace })
+    if (on) void vault.restoreNow()
+  }
+
   // Auto-import translations that tc-translate publishes on the shared bus,
   // materializing each as a Markdown file (reuses fileActions.uploadFiles).
   const uploadFilesRef = useRef(fileActions.uploadFiles)
@@ -247,6 +283,7 @@ export function useAppController() {
     browserViewModeKey,
     browserSortMode,
     browserSortModeKey,
+    canOpenFileContent: fileContent.canOpenFileContent,
     canResolveFileContent: fileContent.canResolveFileContent,
     clearFolderSyncTimer: folderSync.clearFolderSyncTimer,
     currentFolder,
@@ -430,11 +467,12 @@ export function useAppController() {
     dropTargetFolderId,
     endItemDrag: dragDrop.endItemDrag,
     expandedPreviewOpen,
-    canResolveFileContent: fileContent.canResolveFileContent,
+    canOpenFileContent: fileContent.canOpenFileContent,
     retryFileContent,
     fileLoadFailures: transfer.fileLoadFailures,
     fileLoadProgress: transfer.fileLoadProgress,
     fileDataUrls,
+    filePlacements,
     fileRows,
     fileShareKeys,
     fileShareUrl,
@@ -520,6 +558,13 @@ export function useAppController() {
     storageUsed,
     themePreference,
     toggleTheme,
+    keepOfflineState,
+    setKeepOffline,
+    trashOpen,
+    setTrashOpen,
+    trashItems,
+    purgeTrashItems: trashActions.purgeTrashItems,
+    restoreTrashItem: trashActions.restoreTrashItem,
     uploadFiles: fileActions.uploadFiles,
   }
 }

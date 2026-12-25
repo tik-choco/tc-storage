@@ -39,12 +39,13 @@ interface AppEffectsOptions {
   browserViewModeKey: string
   browserSortMode: BrowserSortMode
   browserSortModeKey: string
+  canOpenFileContent: (file: FileRecord) => boolean
   canResolveFileContent: (file: FileRecord) => boolean
   clearFolderSyncTimer: (folderId: string) => void
   currentFolder: FolderRecord | null
   currentFolderId: string | null
   detailFileId: string | null
-  ensureFileContent: (file: FileRecord, options?: { suppressRepairRequest?: boolean; trackProgress?: boolean }) => Promise<FileRecord>
+  ensureFileContent: (file: FileRecord, options?: { fromVault?: boolean; suppressRepairRequest?: boolean; trackProgress?: boolean }) => Promise<FileRecord>
   expandedPreviewOpen: boolean
   fileContentCacheRef: MutableRef<Record<string, string>>
   fileContentFailuresRef: MutableRef<Record<string, FileContentFailure>>
@@ -105,7 +106,7 @@ interface AppEffectsOptions {
 export function useAppEffects(options: AppEffectsOptions): void {
   const {
     acceptLinkedShare, announceSharedFolders, autoImportCidsRef, autoImportFolderShare, autoImportInFlightRef, autoImportLinkedShare,
-    browserSortMode, browserSortModeKey, browserViewMode, browserViewModeKey, canResolveFileContent, clearFolderSyncTimer, currentFolder,
+    browserSortMode, browserSortModeKey, browserViewMode, browserViewModeKey, canOpenFileContent, canResolveFileContent, clearFolderSyncTimer, currentFolder,
     currentFolderId, detailFileId, ensureFileContent, expandedPreviewOpen, fileContentCache, fileContentCacheRef, fileDataUrls,
     fileContentFailuresRef, fileShareKeys, fileShareKeysRef, files, folderAccessModes, folderAccessModesRef, folderKeys, folderPeers, folders,
     handlePreviewKey, importKeys, importKeysRef, isPendingShareAlreadyImported, joinedRooms, markPendingShareImported,
@@ -278,7 +279,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
     return () => window.removeEventListener('keydown', handler)
   }, [expandedPreviewOpen, previewFiles, selectedFileId])
   useEffect(() => {
-    if (!expandedPreviewOpen || !selectedFile || selectedPreviewFile?.dataUrl || !canResolveFileContent(selectedFile)) return
+    if (!expandedPreviewOpen || !selectedFile || selectedPreviewFile?.dataUrl || !canOpenFileContent(selectedFile)) return
     let cancelled = false
     void ensureFileContent(selectedFile, { trackProgress: true }).catch((error) => {
       if (!cancelled) setNotice(fetchErrorNotice(error, 'ファイル本文', 'ファイル本文を取得できませんでした'))

@@ -8,6 +8,8 @@ import { filesInFolder, formatBytes, type FileRecord, type FolderRecord } from '
 import { dateLabel } from '../util/format.js'
 import { folderContentProgress } from './browserProgressUtils.js'
 import type { DraftFolderProps } from './BrowserTableTypes.js'
+import { FilePlacementBadge } from './FilePlacementBadge.js'
+import type { FilePlacement } from '../vault/placement.js'
 import { DraftFolderInput } from './DraftFolderInput.js'
 import { ProgressIndicator } from './ProgressIndicator.js'
 
@@ -162,6 +164,7 @@ export function FileTile(props: {
   dataUrl: string | undefined
   dragItem: BrowserDragItem | null
   file: FileRecord
+  placement?: FilePlacement
   progress?: ProgressStatus
   reorderTarget: BrowserReorderTarget | null
   selected: boolean
@@ -234,6 +237,7 @@ export function FileTile(props: {
         }} aria-label={props.selectionActive ? `Select ${props.file.name}` : `Open preview for ${props.file.name}`}>
           <FileTilePreview dataUrl={props.dataUrl} file={props.file} isLoading={previewLoading} mediaOnly={true} />
         </button>
+        {props.placement && !props.progress ? <FilePlacementBadge placement={props.placement} iconOnly /> : null}
         <ProgressIndicator className="tile-progress media-progress" progress={props.progress} />
         <div class="media-only-overlay">
           <strong class="media-only-name">{props.file.name}</strong>
@@ -275,7 +279,7 @@ export function FileTile(props: {
         <strong>{props.file.name}</strong>
       </button>
       <div class="tile-meta-row">
-        <span class="status-cell"><ShieldCheck size={15} />v{props.file.version}</span>
+        {props.placement ? <FilePlacementBadge placement={props.placement} /> : <span class="status-cell"><ShieldCheck size={15} />v{props.file.version}</span>}
         <span>{formatBytes(props.file.size)}</span>
       </div>
       <ProgressIndicator className="tile-progress" progress={props.progress} />

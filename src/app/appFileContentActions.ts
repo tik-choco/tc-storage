@@ -35,6 +35,8 @@ const previewPreloadConcurrency = 4
 interface FileContentOptions {
   hasEscrowContent?: (file: FileRecord) => boolean
   loadEscrowContent?: (file: FileRecord) => Promise<string>
+  hasVaultContent?: (file: FileRecord) => boolean
+  loadVaultContent?: (file: FileRecord) => Promise<string>
   failDownloadProgress: (requestId: number) => void
   failFileLoadProgress: (fileId: string, error?: unknown) => void
   fileContentCacheRef: MutableRef<Record<string, string>>
@@ -62,7 +64,7 @@ interface FileContentOptions {
 }
 
 export function createFileContentActions(options: FileContentOptions): FileContentActions & { readHandoffSource(file: FileRecord, signal?: AbortSignal): Promise<HandoffSource> } {
-  const loadEscrowContent = options.loadEscrowContent
+  const { loadEscrowContent, loadVaultContent } = options
   const {
     failDownloadProgress, failFileLoadProgress, fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef,
     fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, finishDownloadProgress, finishFileLoadProgress, folderKeysRef,
@@ -209,11 +211,17 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       const source = await checked(await loadEscrowContent!(file))
       if (source) return source
     }
+    if (canLoadVaultContent(file)) {
+      signal?.throwIfAborted()
+      const source = await checked(await loadVaultContent!(file))
+      if (source) return source
+    }
     throw new Error(`File content unavailable: ${file.name}`)
   }
 
-  async function ensureFileContent(file: FileRecord, options: { suppressRepairRequest?: boolean; trackProgress?: boolean } = {}): Promise<FileRecord> {
+  async function ensureFileContent(file: FileRecord, options: { fromVault?: boolean; suppressRepairRequest?: boolean; trackProgress?: boolean } = {}): Promise<FileRecord> {
     const escrowContent = optionsForEscrow(file)
+    const vaultContent = options.fromVault !== false && canLoadVaultContent(file)
     const loadKey = fileContentIdentity(file)
     const cacheCandidates = [file.dataUrl, fileContentCacheRef.current[loadKey], fileContentCacheRef.current[file.id]]
     for (const cached of cacheCandidates) {
@@ -228,7 +236,8 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     try {
       if (loading) {
         syncLog('file content load joined existing request', { fileId: file.id, fileName: file.name })
-        const dataUrl = await loading
+        // A background load may have skipped the vault.
+        const dataUrl = await (vaultContent ? loading.catch(() => loadVaultContent!(file)) : loading)
         if (!await verifyFileData(file, dataUrl)) throw new Error('File checksum mismatch')
         assertCurrentContent(file)
         if (progressFileId) finishFileLoadProgress(progressFileId)
@@ -237,7 +246,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       const candidates = fileContentCandidates(file)
       const folderBundleCandidate = folderBundleContentCandidate(file)
       syncLog('file content resolution planned', fileContentPlanDetails(file, candidates, folderBundleCandidate))
-      if (candidates.length === 0 && !folderBundleCandidate && !escrowContent) throw new Error(`${file.name} のCIDまたは復号キーがありません`)
+      if (candidates.length === 0 && !folderBundleCandidate && !escrowContent && !vaultContent) throw new Error(`${file.name} のCIDまたは復号キーがありません`)
       const normal = candidates.length > 0
         ? loadFileContentFromCandidates(file, candidates).catch(async (error) => {
           if (!folderBundleCandidate) throw error
@@ -245,7 +254,11 @@ export function createFileContentActions(options: FileContentOptions): FileConte
           return loadFileContentFromFolderBundle(file, folderBundleCandidate.cid, folderBundleCandidate.passphrase, attemptedCandidateKeys(candidates))
         })
         : folderBundleCandidate ? loadFileContentFromFolderBundle(file, folderBundleCandidate.cid, folderBundleCandidate.passphrase, new Set()) : Promise.reject(new Error('Normal CID content unavailable'))
-      const promise = escrowContent ? normal.catch(() => loadEscrowContent!(file)) : normal
+      const shared = escrowContent ? normal.catch(() => loadEscrowContent!(file)) : normal
+      const hasOtherSource = candidates.length > 0 || Boolean(folderBundleCandidate) || escrowContent
+      const promise = vaultContent
+        ? shared.catch((error) => loadVaultContent!(file).catch((vaultError) => { throw hasOtherSource ? error : vaultError }))
+        : shared
       fileContentLoadsRef.current[loadKey] = promise
       try {
         const dataUrl = await promise
@@ -270,8 +283,11 @@ export function createFileContentActions(options: FileContentOptions): FileConte
 
   function assertCurrentContent(file: FileRecord): void {
     const current = snapshotRef.current.files.find((item) => item.id === file.id)
-    if (!current || current.deletedAt || !sameFileContent(current, file)) throw new Error('File changed during download')
+    // Contents of a file in the trash are read only for the vault, which passes the deleted record.
+    if (!current || current.deletedAt && !file.deletedAt || !sameFileContent(current, file)) throw new Error('File changed during download')
   }
+
+  function canLoadVaultContent(file: FileRecord): boolean { return Boolean(options.hasVaultContent?.(file) && loadVaultContent) }
 
   function optionsForEscrow(file: FileRecord): boolean { return Boolean(options.hasEscrowContent?.(file) && options.loadEscrowContent) }
 
@@ -334,7 +350,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       return Promise.resolve()
     }
     syncLog('preview preload requested', { fileId: file.id, fileName: file.name, cid: shortLogValue(file.lastCid), shareCid: shortLogValue(file.lastShareCid) })
-    return ensureFileContent(file, { trackProgress: true }).then(() => {
+    return ensureFileContent(file, { fromVault: false, trackProgress: true }).then(() => {
       clearContentFailure(file)
       syncLog('preview preload complete', { fileId: file.id, fileName: file.name })
     }).catch((error) => {
@@ -348,6 +364,8 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return Boolean(options.hasEscrowContent?.(file) || file.dataUrl || previewCached(file) || fileContentCacheRef.current[file.id] ||
       fileContentCandidates(file).length || folderBundleContentCandidate(file))
   }
+
+  function canOpenFileContent(file: FileRecord): boolean { return canResolveFileContent(file) || canLoadVaultContent(file) }
 
   function requestFileContentRepair(file: FileRecord, kind: FileContentFailureKind): void {
     if (!networkRef || !shouldRequestFileContentRepair(kind) || !file.lastCid) return
@@ -770,7 +788,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
     return 'unknown'
   }
 
-  return { canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasPinnedFileContent, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents, readHandoffSource }
+  return { canOpenFileContent, canResolveFileContent, downloadFolderAsZip, downloadStoredFile, ensureFileContent, ensureFolderFilesStored, handleFileContentRepairRequest, hasPinnedFileContent, hasUntrustedFolderContent, materializeFolderBundleFiles, preloadFileContent, preloadFolderContents, readHandoffSource }
 }
 
 function shouldRequestFileContentRepair(kind: FileContentFailureKind): boolean {

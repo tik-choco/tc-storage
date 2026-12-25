@@ -1,12 +1,13 @@
 import { Check, Copy, Download, ShieldCheck, Trash2, UserRound, X } from 'lucide-preact'
 import { useVault } from '@tik-choco/mistvault/preact'
 import { useState } from 'preact/hooks'
-import type { FolderAccessMode, FolderAccessRequest, FolderPanelMode, SyncPeer } from '../app/appTypes.js'
+import type { FolderAccessMode, FolderAccessRequest, FolderPanelMode, KeepOffline, SyncPeer } from '../app/appTypes.js'
 import type { FolderColor, FolderRecord } from '../storage/domain.js'
 import { dateLabel, shortNode } from '../util/format.js'
 import { ShareQrCode } from './ShareQrCode.js'
 import type { FolderEscrowView } from '../app/folderEscrowController.js'
 import { vault } from '../vault/index.js'
+import { KeepOfflineToggle } from './KeepOfflineToggle.js'
 import { FolderEscrowSettings } from './FolderEscrowSettings.js'
 
 const folderColors: FolderColor[] = ['teal', 'blue', 'amber', 'rose', 'slate']
@@ -14,6 +15,8 @@ const folderColors: FolderColor[] = ['teal', 'blue', 'amber', 'rose', 'slate']
 export function FolderPanel(props: {
   folder: FolderRecord | null
   mode: FolderPanelMode
+  keepOffline?: KeepOffline
+  onKeepOffline?: (folder: FolderRecord, on: boolean) => void
   accessMode: FolderAccessMode
   accessRequests: FolderAccessRequest[]
   shareUrl: string
@@ -52,6 +55,8 @@ export function FolderPanel(props: {
 
 function FolderDetails(props: {
   folder: FolderRecord
+  keepOffline?: KeepOffline
+  onKeepOffline?: (folder: FolderRecord, on: boolean) => void
   onDownloadFolder: (folder: FolderRecord) => void
   onDeleteFolder: () => void
   onPatchFolder: (patch: Partial<FolderRecord>) => void
@@ -68,6 +73,7 @@ function FolderDetails(props: {
           {folderColors.map((color) => <option value={color} key={color}>{color}</option>)}
         </select>
       </label>
+      {props.keepOffline ? <KeepOfflineToggle state={props.keepOffline} onChange={(on) => props.onKeepOffline?.(props.folder, on)} /> : null}
       <button class="primary wide" type="button" onClick={() => props.onDownloadFolder(props.folder)}>
         <Download size={17} />
         <span>Download ZIP</span>

@@ -56,7 +56,7 @@ function LoadFailure(props: { file: FileRecord; failure?: FileLoadFailure; onRet
       <CloudOff size={28} />
       <strong>{message.title}</strong>
       <p>{message.body}</p>
-      <p>{message.hint}</p>
+      {message.hint ? <p>{message.hint}</p> : null}
       <div class="folder-fetch-actions">
         <button type="button" onClick={() => props.onRetry(props.file)}><RefreshCw size={15} />再試行</button>
         <button type="button" onClick={props.onOpenNetworkSettings}><Settings size={15} />ネットワーク設定</button>

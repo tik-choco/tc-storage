@@ -10,10 +10,10 @@ export function DeleteConfirmPanel(props: {
   const name = props.request.type === 'file' ? props.request.file.name : props.request.type === 'folder' ? props.request.folder.name : `${count} selected items`
   const label = props.request.type === 'file' ? 'file' : props.request.type === 'folder' ? 'folder' : 'items'
   const note = props.request.type === 'file'
-    ? 'この操作で一覧から削除されます。'
+    ? '30日間はゴミ箱から元に戻せます。'
     : props.request.type === 'folder'
-      ? '配下のフォルダーとファイルも削除されます。'
-      : '選択したフォルダーの配下も削除されます。'
+      ? '配下のフォルダーとファイルも削除されます。30日間はゴミ箱から元に戻せます。'
+      : '選択したフォルダーの配下も削除されます。30日間はゴミ箱から元に戻せます。'
 
   return (
     <section class="delete-confirm-panel">

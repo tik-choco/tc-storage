@@ -24,7 +24,7 @@ it('keeps the acknowledged vault sequence when folder escrow reapplies identical
   const off = registerVaultHost({ getSnapshot: () => snapshot.current,
     snapshot: () => projectWorkspace(snapshot.current, {}), appRooms: () => [],
     applyWorkspace: (next) => setSnapshot(s => applyWorkspace(s, next)),
-    readFileBytes: vi.fn(), hasFileBytes: vi.fn(), installFileBytes: vi.fn() })
+    readFileBytes: vi.fn(), mayHaveFileBytes: () => false, hasFileBytes: vi.fn(), installFileBytes: vi.fn() })
   const adapter = createVaultAdapter()
   const server = new EscrowTestServer()
   const vault = createVault({ adapter, storage, transport: () => server.transport() })

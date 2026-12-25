@@ -11,3 +11,6 @@ export function describeError(error: unknown, fallback: string): string {
   }
   return fallback
 }
+
+/** The contents are fine but not on this device yet. The message tells the user what to do. */
+export class RemoteContentError extends Error {}

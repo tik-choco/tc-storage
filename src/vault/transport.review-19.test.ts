@@ -14,7 +14,7 @@ it('releases the logical vault lease on disposal while the native join is still 
     send_message_in_room: vi.fn() } as unknown as MistModule
   const off = registerVaultHost({ appRooms: () => [], getSnapshot: vi.fn(),
     snapshot: vi.fn(), applyWorkspace: vi.fn(), readFileBytes: vi.fn(),
-    hasFileBytes: vi.fn(), installFileBytes: vi.fn() })
+    mayHaveFileBytes: () => false, hasFileBytes: vi.fn(), installFileBytes: vi.fn() })
   const broker = mistRuntime(api)
   const acquire = vi.spyOn(broker, 'acquireEscrow')
   const transport = createVaultTransport({ createNode: () => createVaultNode(async () => api),

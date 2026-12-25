@@ -5,6 +5,7 @@ import { subscribeWorkspace, withVaultHost } from './host.js'
 import { keepMoveSource } from './localContent.js'
 import { filePublication, folderPublication, mergeVaultStates, mergeWorkspaceRecords, parseVaultState, projectWorkspace, schema, type VaultState } from './state.js'
 import { parts } from './parts.js'
+import { vaultApp } from './onDemand.js'
 
 type Records = Pick<StorageSnapshot, 'folders' | 'files'>
 
@@ -59,9 +60,9 @@ export function applyWorkspace(current: StorageSnapshot, incoming: VaultState): 
     scopeTombstones: (merged.scopeTombstones ?? []).map(s => ({ scopeId: s.scopeId, ...restoreRecords(s, scopes.get(s.scopeId)) })) }
 }
 
-export function createVaultAdapter(): VaultAdapter<VaultState> {
+export function createVaultAdapter(contents = parts): VaultAdapter<VaultState> {
   return {
-    app: 'tc-storage', schema, parts,
+    app: vaultApp, schema, parts: contents,
     // mistvault needs secure-context Web Crypto to mint a dirty token.
     subscribe: cb => subscribeWorkspace(() => { if (typeof globalThis.crypto?.randomUUID === 'function') cb() }),
     snapshot: () => withVaultHost(host => parseVaultState(host.snapshot())),

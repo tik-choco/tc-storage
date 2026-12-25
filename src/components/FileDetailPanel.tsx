@@ -1,15 +1,21 @@
 import { Check, ChevronDown, ChevronUp, Copy, Download, Eye, EyeOff, QrCode, Share2, Trash2, X } from 'lucide-preact'
 import { handoffText } from '../handoff/i18n.js'
 import { useEffect, useState } from 'preact/hooks'
-import type { SyncPeer } from '../app/appTypes.js'
+import type { KeepOffline, SyncPeer } from '../app/appTypes.js'
 import { formatBytes, type FileRecord } from '../storage/domain.js'
 import { dateLabel, shortCid, shortHash } from '../util/format.js'
 import { SyncPeers } from './DetailPanel.js'
+import { FilePlacementBadge } from './FilePlacementBadge.js'
+import { KeepOfflineToggle } from './KeepOfflineToggle.js'
+import type { FilePlacement } from '../vault/placement.js'
 import { ShareQrCode } from './ShareQrCode.js'
 
 export function FileDetailPanel(props: {
   busy: boolean
   file: FileRecord
+  placement?: FilePlacement
+  keepOffline?: KeepOffline
+  onKeepOffline?: (file: FileRecord, on: boolean) => void
   shareKey: string
   shareUrl: string
   syncPeers: SyncPeer[]
@@ -63,6 +69,8 @@ export function FileDetailPanel(props: {
         </div>
       </label>
       <FileMeta file={props.file} />
+      {props.placement ? <FilePlacementBadge placement={props.placement} /> : null}
+      {props.keepOffline ? <KeepOfflineToggle state={props.keepOffline} onChange={(on) => props.onKeepOffline?.(props.file, on)} /> : null}
       {props.shareUrl ? (
         <div class="share-link-block">
           <label class="file-share-key">

@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createTrashActions } from '../src/app/appTrashActions.js'
+import type { SetState } from '../src/app/appControllerTypes.js'
+import type { Notice } from '../src/app/appTypes.js'
+import { stampFilePatch } from '../src/storage/crdt.js'
+import { makeFileFromDataUrl, makeFolder, type StorageSnapshot } from '../src/storage/domain.js'
+import { listTrash } from '../src/storage/trash.js'
+
+const created = '2025-01-01T00:00:00.000Z'
+
+function setup() {
+  const deletedAt = new Date().toISOString()
+  const folder = { ...makeFolder({ id: 'dir', name: 'Shared', parentId: null, color: 'blue', roomId: 'room', now: created, nodeId: 'a' }), shareEnabled: true }
+  const file = (id: string, lastCid: string) => stampFilePatch(makeFileFromDataUrl({ id, folderId: 'dir', name: id, mimeType: 'text/plain', size: 3,
+    dataUrl: 'data:text/plain;base64,YWJj', checksum: 'c'.repeat(64), now: created, nodeId: 'a' }), { lastCid, deletedAt }, deletedAt, 'a')
+  const snapshotRef = { current: { folders: [folder], files: [file('one', 'cid-one'), file('two', 'cid-two'), file('copy', 'cid-two')],
+    activity: [], clock: 1, originNode: 'a' } as StorageSnapshot }
+  const cache = { current: { one: 'x', two: 'y' } as Record<string, string> }
+  const announced: string[] = [], synced: string[] = [], unpinned: string[] = [], notices: Notice[] = []
+  const setter = <T,>(ref: { current: T }): SetState<T> => (update) => { ref.current = typeof update === 'function' ? (update as (value: T) => T)(ref.current) : update }
+  const actions = createTrashActions({
+    announceFolderChange: (root, type, record) => { announced.push(`${root.id}:${type}:${record?.id}`) },
+    folderKeysRef: { current: { dir: 'key' } }, nodeId: 'a', scheduleFolderSync: (id) => { synced.push(id) },
+    setFileContentCache: setter(cache), setNotice: (notice) => { notices.push(notice as Notice) }, setSnapshot: setter(snapshotRef), snapshotRef,
+    unpinContent: async (cid) => { unpinned.push(cid) },
+  })
+  const item = (id: string) => listTrash(snapshotRef.current).find((entry) => entry.id === id)!
+  return { actions, announced, cache, item, notices, snapshotRef, synced, unpinned }
+}
+
+test('restoring a file in a shared folder tells its members', () => {
+  const app = setup()
+  const one = app.item('one')
+  app.actions.restoreTrashItem(one)
+  assert.equal(app.snapshotRef.current.files[0].deletedAt, undefined)
+  assert.equal(app.snapshotRef.current.files[0].lastCid, 'cid-one')
+  assert.deepEqual([app.announced, app.synced], [['dir:file-upserted:one'], ['dir']])
+  app.actions.restoreTrashItem(one)
+  assert.equal(app.notices.at(-1)?.tone, 'error')
+})
+
+test('deleting forever releases only copies no other record uses', () => {
+  const app = setup()
+  app.actions.purgeTrashItems([app.item('one'), app.item('two')])
+  assert.deepEqual(app.unpinned, ['cid-one'])
+  assert.deepEqual(app.cache.current, {})
+  assert.deepEqual(listTrash(app.snapshotRef.current).map((entry) => entry.id), ['copy'])
+  assert.deepEqual(app.announced, ['dir:file-deleted:one', 'dir:file-deleted:two'])
+})

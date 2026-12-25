@@ -1,3 +1,4 @@
+import type { FilePlacement } from '../vault/placement.js'
 import {
   Check,
   Download,
@@ -35,6 +36,7 @@ export function BrowserPanel(props: {
   fileRows: FileRecord[]
   fileDataUrls: Record<string, string>
   fileLoadProgress: Record<string, ProgressStatus>
+  filePlacements?: Record<string, FilePlacement | undefined>
   folderRows: FolderRecord[]
   pendingFolderShares: PendingShare[]
   files: FileRecord[]
