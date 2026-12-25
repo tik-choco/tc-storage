@@ -1,109 +1,219 @@
 import assert from 'node:assert/strict'
 import { webcrypto } from 'node:crypto'
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
 import { createDidIdentity, type DidIdentity } from '../src/crypto/didIdentity.js'
-import { reconcileSharedDidIdentity, sharedDidIdentityCidKey, type SharedStorageBackend } from '../src/crypto/sharedDidIdentity.js'
+import {
+  reconcileSharedDidIdentity,
+  resolveDidIdentity,
+  sharedDidIdentityCidKey,
+  sharedDidIdentityKvKey,
+  sharedDidIdentityKvPointer,
+} from '../src/crypto/sharedDidIdentity.js'
+import { createSharedIdentityStore } from '../src/storage/mistStorage.js'
 
 if (!globalThis.crypto) {
   Object.defineProperty(globalThis, 'crypto', { value: webcrypto })
 }
 
-function fakeStorage(initial: Record<string, string> = {}) {
-  const map = new Map(Object.entries(initial))
-  return {
-    getItem: (key: string) => map.get(key) ?? null,
-    setItem: (key: string, value: string) => { map.set(key, value) },
-    dump: () => Object.fromEntries(map),
-  }
-}
-
-function fakeBackend(initial: Record<string, Uint8Array> = {}) {
-  const blocks = new Map(Object.entries(initial))
-  let nextCid = 0
-  const backend: SharedStorageBackend = {
-    async retrieve(cid: string) {
-      return blocks.get(cid)
-    },
-    async store(bytes: Uint8Array) {
-      const cid = `cid-${nextCid += 1}`
-      blocks.set(cid, bytes)
-      return cid
-    },
-  }
-  return { backend, blocks }
-}
-
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
+const mirrorKey = 'tc-storage-did-identity-v1'
+const rootCid = `bafyrei${'b'.repeat(52)}`
+const chunkCid = `bafkrei${'a'.repeat(52)}`
+const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+const originalWarn = console.warn
 
-test('reconcileSharedDidIdentity: local identity wins and is written back when shared store disagrees', async () => {
-  const local = await createDidIdentity()
-  const other = await createDidIdentity()
-  const { backend, blocks } = fakeBackend({ 'cid-existing': encoder.encode(JSON.stringify(other)) })
-  const storage = fakeStorage({ [sharedDidIdentityCidKey]: 'cid-existing' })
-
-  const result = await reconcileSharedDidIdentity({ localIdentity: local, backend, storage })
-
-  assert.equal(result?.did, local.did)
-  const newCid = storage.getItem(sharedDidIdentityCidKey)
-  assert.ok(newCid && newCid !== 'cid-existing')
-  assert.deepEqual(JSON.parse(decoder.decode(blocks.get(newCid!))), local)
+afterEach(() => {
+  console.warn = originalWarn
+  if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor)
+  else Reflect.deleteProperty(globalThis, 'navigator')
 })
 
-test('reconcileSharedDidIdentity: local identity is written when shared store is empty', async () => {
-  const local = await createDidIdentity()
-  const { backend, blocks } = fakeBackend()
-  const storage = fakeStorage()
-
-  const result = await reconcileSharedDidIdentity({ localIdentity: local, backend, storage })
-
-  assert.equal(result?.did, local.did)
-  const cid = storage.getItem(sharedDidIdentityCidKey)
-  assert.ok(cid)
-  assert.deepEqual(JSON.parse(decoder.decode(blocks.get(cid!))), local)
-})
-
-test('reconcileSharedDidIdentity: does not write back when shared store already agrees', async () => {
-  const local = await createDidIdentity()
-  const { backend, blocks } = fakeBackend({ 'cid-current': encoder.encode(JSON.stringify(local)) })
-  const storage = fakeStorage({ [sharedDidIdentityCidKey]: 'cid-current' })
-
-  const result = await reconcileSharedDidIdentity({ localIdentity: local, backend, storage })
-
-  assert.equal(result?.did, local.did)
-  assert.equal(storage.getItem(sharedDidIdentityCidKey), 'cid-current')
-  assert.equal(blocks.size, 1)
-})
-
-test('reconcileSharedDidIdentity: adopts shared identity when local mirror is missing', async () => {
-  const shared: DidIdentity = await createDidIdentity()
-  const { backend } = fakeBackend({ 'cid-shared': encoder.encode(JSON.stringify(shared)) })
-  const storage = fakeStorage({ [sharedDidIdentityCidKey]: 'cid-shared' })
-
-  const result = await reconcileSharedDidIdentity({ localIdentity: undefined, backend, storage })
-
-  assert.equal(result?.did, shared.did)
-  assert.deepEqual(JSON.parse(storage.getItem('tc-storage-did-identity-v1')!), shared)
-})
-
-test('reconcileSharedDidIdentity: returns undefined when neither local nor shared identity exist', async () => {
-  const { backend } = fakeBackend()
-  const storage = fakeStorage()
-
-  const result = await reconcileSharedDidIdentity({ localIdentity: undefined, backend, storage })
-
-  assert.equal(result, undefined)
-})
-
-test('reconcileSharedDidIdentity: swallows backend failures and returns local identity', async () => {
-  const local = await createDidIdentity()
-  const storage = fakeStorage({ [sharedDidIdentityCidKey]: 'cid-broken' })
-  const backend: SharedStorageBackend = {
-    retrieve: async () => { throw new Error('network down') },
-    store: async () => { throw new Error('network down') },
+/** A browser origin: localStorage, mistlib's key-value store, and the OPFS files of its blocks. */
+function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidIdentity; blocks?: DidIdentity } = {}) {
+  const local = new Map<string, string>()
+  if (options.pointer) local.set(sharedDidIdentityCidKey, options.pointer)
+  if (options.mirror) local.set(mirrorKey, JSON.stringify(options.mirror))
+  const kv = new Map<string, Uint8Array>()
+  if (options.kv) kv.set(sharedDidIdentityKvKey, encoder.encode(JSON.stringify(options.kv)))
+  const files = new Map<string, Uint8Array>()
+  if (options.blocks) {
+    files.set(chunkCid, encoder.encode(JSON.stringify(options.blocks)))
+    files.set(rootCid, encoder.encode(`dnameqdid-identity.jsonfchunks\u0081x;${chunkCid}`))
   }
+  const failures = { read: false, write: false, dropWrites: false, openBlock: false, remove: false }
+  const directory = {
+    getDirectoryHandle: async () => directory,
+    getFileHandle: async (name: string) => {
+      if (failures.openBlock) throw new DOMException('busy', 'NotReadableError')
+      const content = files.get(name)
+      if (!content) throw new DOMException('missing', 'NotFoundError')
+      return { getFile: async () => new Blob([content.slice()]) }
+    },
+    removeEntry: async (name: string) => {
+      if (failures.remove) throw new DOMException('locked', 'NoModificationAllowedError')
+      files.delete(name)
+    },
+  }
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { storage: { getDirectory: async () => directory } } })
+  console.warn = () => undefined
 
-  const result = await reconcileSharedDidIdentity({ localIdentity: local, backend, storage })
+  const forbidden = async (): Promise<never> => { throw new Error('peer-readable storage must not be used') }
+  const peerCalls: string[] = []
+  const mist = {
+    storage_kv_get: async (key: string) => {
+      if (failures.read) throw new Error('kv busy')
+      return kv.get(key)
+    },
+    storage_kv_set: async (key: string, bytes: Uint8Array) => {
+      if (failures.write) throw new Error('quota')
+      if (!failures.dropWrites) kv.set(key, bytes)
+    },
+  }
+  // Any other mistlib call (storage_add*, storage_get, init) is recorded and fails.
+  const guarded = new Proxy(mist, {
+    get: (target, name, receiver) => {
+      if (name in target || name === 'then') return Reflect.get(target, name, receiver)
+      peerCalls.push(String(name))
+      return forbidden
+    },
+  })
+  const storage = {
+    getItem: (key: string) => local.get(key) ?? null,
+    setItem: (key: string, value: string) => { local.set(key, value) },
+  }
+  const store = createSharedIdentityStore(async () => guarded)
+  return {
+    files,
+    failures,
+    kv,
+    pointer: () => local.get(sharedDidIdentityCidKey),
+    mirrorDid: () => (JSON.parse(local.get(mirrorKey) ?? 'null') as DidIdentity | null)?.did,
+    kvDid: () => {
+      const bytes = kv.get(sharedDidIdentityKvKey)
+      return bytes && (JSON.parse(decoder.decode(bytes)) as DidIdentity).did
+    },
+    /** What the app does on startup. */
+    start: async () => {
+      const identity = await resolveDidIdentity(store, storage)
+      await reconcileSharedDidIdentity({ localIdentity: identity, store, storage })
+      assert.deepEqual(peerCalls, [])
+      return identity
+    },
+  }
+}
 
-  assert.equal(result?.did, local.did)
+test('shared DID: a new identity is published to the key-value store only', async () => {
+  const origin = fakeOrigin()
+  const identity = await origin.start()
+  assert.equal(origin.kvDid(), identity.did)
+  assert.equal(origin.mirrorDid(), identity.did)
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+  assert.equal(origin.files.size, 0)
+  assert.deepEqual(await origin.start(), identity)
+})
+
+test('shared DID: an old record moves to the key-value store with the same DID and its blocks are deleted', async () => {
+  const identity = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: rootCid, mirror: identity, blocks: identity })
+  assert.deepEqual(await origin.start(), identity)
+  assert.deepEqual(JSON.parse(decoder.decode(origin.kv.get(sharedDidIdentityKvKey))), identity)
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+  assert.equal(origin.files.size, 0)
+})
+
+test('shared DID: a new install adopts the shared identity, moved or not', async () => {
+  const shared = await createDidIdentity()
+  // Created one at a time: each fakeOrigin replaces the OPFS behind `navigator`.
+  for (const options of [
+    { pointer: rootCid, blocks: shared },
+    { pointer: sharedDidIdentityKvPointer, kv: shared },
+    { kv: shared },
+  ]) {
+    const origin = fakeOrigin(options)
+    assert.deepEqual(await origin.start(), shared)
+    assert.equal(origin.mirrorDid(), shared.did)
+    assert.equal(origin.kvDid(), shared.did)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+    assert.equal(origin.files.size, 0)
+  }
+})
+
+test('shared DID: neither side is overwritten when the shared key differs from the local one', async () => {
+  const local = await createDidIdentity()
+  const shared = await createDidIdentity()
+  const saved = fakeOrigin({ pointer: sharedDidIdentityKvPointer, mirror: local, kv: shared })
+  assert.deepEqual(await saved.start(), local)
+  assert.equal(saved.mirrorDid(), local.did)
+  assert.equal(saved.kvDid(), shared.did)
+
+  const old = fakeOrigin({ pointer: rootCid, mirror: local, blocks: shared })
+  assert.deepEqual(await old.start(), local)
+  assert.equal(old.mirrorDid(), local.did)
+  assert.equal(old.kvDid(), shared.did)
+  assert.equal(old.files.size, 0)
+})
+
+test('shared DID: the key-value record wins over a CID that an older app put back', async () => {
+  const shared = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: rootCid, mirror: shared, kv: shared, blocks: await createDidIdentity() })
+  assert.deepEqual(await origin.start(), shared)
+  assert.equal(origin.kvDid(), shared.did)
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+  assert.equal(origin.files.size, 0)
+})
+
+test('shared DID: the local identity is published when the blocks of the old record are gone', async () => {
+  const local = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: rootCid, mirror: local })
+  assert.deepEqual(await origin.start(), local)
+  assert.equal(origin.kvDid(), local.did)
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+})
+
+test('shared DID: a failed read is not an empty store', async () => {
+  const local = await createDidIdentity()
+  const shared = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: sharedDidIdentityKvPointer, mirror: local, kv: shared })
+  origin.failures.read = true
+  assert.deepEqual(await origin.start(), local)
+  assert.equal(origin.kvDid(), shared.did)
+
+  // Without a mirror, minting another DID would split this app from the others.
+  const fresh = fakeOrigin({ pointer: sharedDidIdentityKvPointer, kv: shared })
+  fresh.failures.read = true
+  await assert.rejects(fresh.start(), /kv busy/)
+  assert.equal(fresh.mirrorDid(), undefined)
+  fresh.failures.read = false
+  assert.deepEqual(await fresh.start(), shared)
+
+  // The old record exists but cannot be opened right now.
+  const blocked = fakeOrigin({ pointer: rootCid, mirror: local, blocks: shared })
+  blocked.failures.openBlock = true
+  assert.deepEqual(await blocked.start(), local)
+  assert.equal(blocked.kvDid(), undefined)
+  assert.equal(blocked.pointer(), rootCid)
+})
+
+test('shared DID: a local identity is still minted when nothing shared is known and the store is unavailable', async () => {
+  const origin = fakeOrigin()
+  origin.failures.read = true
+  assert.equal((await origin.start()).did, origin.mirrorDid())
+  assert.equal(origin.pointer(), undefined)
+})
+
+test('shared DID: an interrupted move keeps the DID and is finished on the next start', async () => {
+  const identity = await createDidIdentity()
+  for (const failure of ['write', 'dropWrites', 'remove'] as const) {
+    const origin = fakeOrigin({ pointer: rootCid, blocks: identity })
+    origin.failures[failure] = true
+    assert.deepEqual(await origin.start(), identity, failure)
+    assert.equal(origin.files.size, 2, failure)
+    assert.equal(origin.pointer(), rootCid, failure)
+    origin.failures[failure] = false
+    assert.deepEqual(await origin.start(), identity, failure)
+    assert.equal(origin.kvDid(), identity.did, failure)
+    assert.equal(origin.files.size, 0, failure)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer, failure)
+  }
 })

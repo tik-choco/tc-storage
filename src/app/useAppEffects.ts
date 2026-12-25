@@ -3,9 +3,9 @@ import type { FileContentFailure } from './appControllerTypes.js'
 import { failedThumbnailRetryPeerKey, shouldPreloadProfileAvatar, shouldRetryFileContentFailureAfterPeerConnection } from './appEffectUtils.js'
 import type { BrowserSortMode, BrowserViewMode, FolderAccessMode, Notice, PendingShare } from './appTypes.js'
 import { activeAncestorFolderId, canPreloadPreviewContent, isSeededLegacySnapshot, syncLog } from './appUtils.js'
-import { ensureDidIdentity, publicDidIdentity } from '../crypto/didIdentity.js'
-import { reconcileSharedDidIdentity } from '../crypto/sharedDidIdentity.js'
-import { createMistDidIdentityBackend } from '../storage/mistStorage.js'
+import { publicDidIdentity } from '../crypto/didIdentity.js'
+import { reconcileSharedDidIdentity, resolveDidIdentity } from '../crypto/sharedDidIdentity.js'
+import { createSharedIdentityStore } from '../storage/mistStorage.js'
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
 import { fetchErrorNotice } from '../util/fetchErrors.js'
@@ -134,7 +134,8 @@ export function useAppEffects(options: AppEffectsOptions): void {
   useEffect(() => { networkRef.current = network }, [network])
   useEffect(() => {
     let cancelled = false
-    void ensureDidIdentity().then((identity) => {
+    const store = createSharedIdentityStore()
+    void resolveDidIdentity(store).then((identity) => {
       if (cancelled) return
       const publicIdentity = publicDidIdentity(identity)
       setSettings((current) => (
@@ -153,10 +154,10 @@ export function useAppEffects(options: AppEffectsOptions): void {
       ))
       void reconcileSharedDidIdentity({
         localIdentity: identity,
-        backend: createMistDidIdentityBackend(identity.did),
+        store,
         storage: localStorage,
-      }).catch((error) => console.warn('tc-storage: shared DID identity reconciliation failed', error))
-    }).catch((error) => setNotice({ tone: 'error', text: describeError(error, 'Ed25519 DIDの生成に失敗しました') }))
+      })
+    }).catch((error) => setNotice({ tone: 'error', text: describeError(error, 'Ed25519 DIDの準備に失敗しました') }))
     return () => { cancelled = true }
   }, [])
   useEffect(() => {

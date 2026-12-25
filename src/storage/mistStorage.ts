@@ -1,7 +1,8 @@
 import { decryptJson, encryptJson, type EncryptedPayload } from '../crypto/crypto.js'
 import { loadStoredDidIdentity } from '../crypto/didIdentity.js'
-import type { SharedStorageBackend } from '../crypto/sharedDidIdentity.js'
+import { sharedDidIdentityKvKey, type SharedIdentityStore } from '../crypto/sharedDidIdentity.js'
 import { stripFileContent, type FileBundle, type FileRecord, type FolderBundle, type FolderRecord } from './domain.js'
+import { deleteLocalFile, readLocalFile } from './localBlocks.js'
 import { describeError } from '../util/errors.js'
 import { debugInfo, debugWarn } from '../util/logging.js'
 
@@ -274,24 +275,19 @@ export function loadEncryptedFileFromMist(cid: string, passphrase: string, runti
   }), options)
 }
 
-/** Shared DID identity storage backed by mistlib's content-addressed storage, for a given nodeId. */
-export function createMistDidIdentityBackend(nodeId: string): SharedStorageBackend {
+/**
+ * Storage for the shared DID identity record, which holds the private key: device-local only, so it
+ * must never go through storage_add/storage_get. Works before the runtime has a node id, and must not
+ * initialize it, because the node id is what this record decides on a new install.
+ */
+export function createSharedIdentityStore(
+  loadKv: () => Promise<Pick<MistModule, 'storage_kv_get' | 'storage_kv_set'>> = loadMistModule,
+): SharedIdentityStore {
   return {
-    async retrieve(cid: string) {
-      try {
-        const mist = await loadMistModule()
-        ensureMistRuntimeInitialized(mist, { nodeId })
-        return await mist.storage_get(cid)
-      } catch (error) {
-        storageWarn('shared did identity storage_get failed', { error: describeStorageError(error) })
-        return undefined
-      }
-    },
-    async store(bytes: Uint8Array) {
-      const mist = await loadMistModule()
-      ensureMistRuntimeInitialized(mist, { nodeId })
-      return mist.storage_add_pinned('did-identity.json', bytes)
-    },
+    readRecord: async () => (await (await loadKv()).storage_kv_get(sharedDidIdentityKvKey)) ?? undefined,
+    writeRecord: async (bytes) => (await loadKv()).storage_kv_set(sharedDidIdentityKvKey, bytes),
+    readLegacyFile: readLocalFile,
+    deleteLegacyFile: deleteLocalFile,
   }
 }
 

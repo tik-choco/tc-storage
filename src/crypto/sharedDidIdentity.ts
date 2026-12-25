@@ -1,85 +1,121 @@
 /**
- * Reconciles tc-storage's local DID identity with the shared-key identity
- * store used across tc-* apps (see tc-vrm-viewer's src/profile/didIdentity.ts
- * for the canonical shared-store design).
+ * Reconciles tc-storage's local DID identity with the identity record shared
+ * by the tc-* apps on this origin.
  *
- * tc-storage cannot adopt that design directly: its nodeId must be available
- * synchronously before mistlib initializes (see localSettings.ts / p2p.ts),
- * so the local mirror (`tc-storage-did-identity-v1`, handled in
- * didIdentity.ts) remains the source of truth read at startup. This module
- * runs a best-effort reconciliation once mistlib is available, so tc-storage
- * converges on the same DID as other tc-* apps sharing the same OPFS:
+ * The record holds the private key, so it lives in mistlib's device-local
+ * key-value store and never in content-addressed storage. The key names and
+ * the pointer format are the same as mistseed's and tc-chat's.
  *
- *  - local mirror present: it wins; written back to the shared store if the
- *    shared store disagrees or is empty.
- *  - local mirror absent, shared store present: shared identity is adopted
- *    and mirrored locally (new device / new app case).
- *  - neither present: caller supplies a freshly minted identity, which is
- *    persisted to both.
+ * tc-storage's nodeId must be available synchronously before mistlib
+ * initializes (see localSettings.ts / p2p.ts), and its DID is part of the
+ * share links it has issued. The precedence is therefore:
  *
- * Failures never throw; callers should treat this as fire-and-forget.
+ *  - local mirror present: tc-storage keeps using it. It is published only
+ *    when there is no shared record; a different shared record is left alone.
+ *  - local mirror absent, shared record present: the shared identity is
+ *    adopted and mirrored locally (new app on this device).
+ *  - neither present: a fresh identity is minted and then published.
+ *
+ * Earlier versions stored the record as blocks and kept its CID as the
+ * pointer. Such a record is read from this device only, moved to the
+ * key-value store, and its blocks are deleted. If the key-value store already
+ * has a valid record, that one wins.
  */
-import { parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
+import { ensureDidIdentity, loadStoredDidIdentity, parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
 
-export type SharedStorageBackend = {
-  retrieve: (cid: string) => Promise<Uint8Array | undefined>
-  store: (bytes: Uint8Array) => Promise<string>
+/** Nothing here may involve peers. Reads must throw on failure; undefined means "does not exist". */
+export type SharedIdentityStore = {
+  readRecord: () => Promise<Uint8Array | undefined>
+  writeRecord: (bytes: Uint8Array) => Promise<void>
+  readLegacyFile: (cid: string) => Promise<Uint8Array | undefined>
+  deleteLegacyFile: (cid: string) => Promise<void>
 }
 
 type JsonStorage = Pick<Storage, 'getItem' | 'setItem'>
 
-/** Shared (non app-namespaced) localStorage key pointing at the identity record's mistlib storage CID. */
+/** Shared (non app-namespaced) localStorage key: sharedDidIdentityKvPointer, or the CID that earlier versions stored. */
 export const sharedDidIdentityCidKey = 'tc-shared-did-identity-cid-v1'
-
-const jsonEncoder = new TextEncoder()
-const jsonDecoder = new TextDecoder()
-
-export async function reconcileSharedDidIdentity(options: {
-  localIdentity: DidIdentity | undefined
-  backend: SharedStorageBackend
-  storage: JsonStorage
-}): Promise<DidIdentity | undefined> {
-  const { localIdentity, backend, storage } = options
-  try {
-    const shared = await readSharedIdentity(backend, storage)
-
-    if (localIdentity) {
-      if (!shared || shared.did !== localIdentity.did) {
-        await writeSharedIdentity(backend, storage, localIdentity)
-      }
-      return localIdentity
-    }
-
-    if (shared) {
-      storage.setItem(localMirrorKeyForWriteback, JSON.stringify(shared))
-      return shared
-    }
-
-    return undefined
-  } catch (error) {
-    console.warn('tc-storage: shared DID identity reconciliation failed', error)
-    return localIdentity
-  }
-}
+/** mistlib key-value entry with the shared record. */
+export const sharedDidIdentityKvKey = 'tc-shared-did-identity-v1'
+export const sharedDidIdentityKvPointer = `kv:${sharedDidIdentityKvKey}`
 
 // tc-storage's local mirror key, duplicated here (rather than imported) to keep this
 // module decoupled from didIdentity.ts's private constants; kept in sync manually.
 const localMirrorKeyForWriteback = 'tc-storage-did-identity-v1'
 
-async function readSharedIdentity(backend: SharedStorageBackend, storage: JsonStorage): Promise<DidIdentity | undefined> {
-  const cid = storage.getItem(sharedDidIdentityCidKey)?.trim()
-  if (!cid) return undefined
+const jsonEncoder = new TextEncoder()
+const jsonDecoder = new TextDecoder()
+
+/**
+ * The identity to run with. Without a local mirror the shared record is looked
+ * up first, so that a new install joins the DID the other apps already use.
+ * Throws when a shared record is known to exist but cannot be read: minting
+ * another DID then would split this app from the others for good.
+ */
+export async function resolveDidIdentity(store: SharedIdentityStore, storage: JsonStorage = localStorage): Promise<DidIdentity> {
+  if (!loadStoredDidIdentity(storage)) {
+    try {
+      const shared = await readSharedIdentity(store, storage)
+      // Another tab may have stored a mirror in the meantime; ensureDidIdentity below returns it.
+      if (shared && !loadStoredDidIdentity(storage)) storage.setItem(localMirrorKeyForWriteback, JSON.stringify(shared))
+    } catch (error) {
+      if (storage.getItem(sharedDidIdentityCidKey)?.trim()) throw error
+      console.warn('tc-storage: shared DID identity is unavailable', error)
+    }
+  }
+  return ensureDidIdentity(storage)
+}
+
+/** Moves an old record and publishes the local identity if there is none. Never throws; safe to fire and forget. */
+export async function reconcileSharedDidIdentity(options: {
+  localIdentity: DidIdentity
+  store: SharedIdentityStore
+  storage: JsonStorage
+}): Promise<void> {
+  const { localIdentity, store, storage } = options
   try {
-    const bytes = await backend.retrieve(cid)
-    if (!bytes) return undefined
-    return parseStoredDidIdentity(jsonDecoder.decode(bytes))
+    const shared = await readSharedIdentity(store, storage)
+    if (!shared) {
+      await writeSharedIdentity(store, localIdentity)
+      storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
+    } else if (shared.did !== localIdentity.did) {
+      console.warn('tc-storage: the shared DID identity differs from the local one; both are kept')
+    }
   } catch (error) {
-    console.warn('tc-storage: failed to read shared DID identity', error)
-    return undefined
+    console.warn('tc-storage: shared DID identity reconciliation failed', error)
   }
 }
 
-async function writeSharedIdentity(backend: SharedStorageBackend, storage: JsonStorage, identity: DidIdentity): Promise<void> {
-  const cid = await backend.store(jsonEncoder.encode(JSON.stringify(identity)))
-  storage.setItem(sharedDidIdentityCidKey, cid)
+async function readSharedIdentity(store: SharedIdentityStore, storage: JsonStorage): Promise<DidIdentity | undefined> {
+  const pointer = storage.getItem(sharedDidIdentityCidKey)?.trim()
+  const saved = parseRecord(await store.readRecord())
+  if (pointer === sharedDidIdentityKvPointer) return saved
+  const legacy = pointer ? parseRecord(await store.readLegacyFile(pointer)) : undefined
+  const identity = saved ?? legacy
+  if (!identity) return undefined
+  try {
+    if (!saved) await writeSharedIdentity(store, identity)
+    // Another app may have replaced the pointer while this was running; the next start handles that one.
+    if ((storage.getItem(sharedDidIdentityCidKey)?.trim() || undefined) === (pointer || undefined)) {
+      // The pointer changes last: it is the only way to find the blocks if deleting them has to be retried.
+      if (pointer && legacy) await store.deleteLegacyFile(pointer)
+      storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
+    }
+  } catch (error) {
+    // The identity itself was read; the move is retried on the next start.
+    console.warn('tc-storage: failed to move the shared DID identity', error)
+  }
+  return identity
+}
+
+/** Returns only after the written record has been read back. */
+async function writeSharedIdentity(store: SharedIdentityStore, identity: DidIdentity): Promise<void> {
+  await store.writeRecord(jsonEncoder.encode(JSON.stringify(identity)))
+  if (parseRecord(await store.readRecord())?.privateKeyPkcs8 !== identity.privateKeyPkcs8) {
+    throw new Error('Shared DID identity could not be read back')
+  }
+}
+
+function parseRecord(bytes: Uint8Array | undefined): DidIdentity | undefined {
+  return bytes && parseStoredDidIdentity(jsonDecoder.decode(bytes))
 }
