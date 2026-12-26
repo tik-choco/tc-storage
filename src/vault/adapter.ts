@@ -4,6 +4,7 @@ import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domai
 import { subscribeWorkspace, withVaultHost } from './host.js'
 import { keepMoveSource } from './localContent.js'
 import { filePublication, folderPublication, mergeVaultStates, mergeWorkspaceRecords, parseVaultState, projectWorkspace, schema, type VaultState } from './state.js'
+import { chunkedParts } from './chunks.js'
 import { parts } from './parts.js'
 import { vaultApp } from './onDemand.js'
 
@@ -61,11 +62,15 @@ export function applyWorkspace(current: StorageSnapshot, incoming: VaultState): 
 }
 
 export function createVaultAdapter(contents = parts): VaultAdapter<VaultState> {
+  const attachments = chunkedParts(contents)
   return {
-    app: vaultApp, schema, parts: contents,
+    app: vaultApp, schema, parts: attachments,
     // mistvault needs secure-context Web Crypto to mint a dirty token.
     subscribe: cb => subscribeWorkspace(() => { if (typeof globalThis.crypto?.randomUUID === 'function') cb() }),
-    snapshot: () => withVaultHost(host => parseVaultState(host.snapshot())),
+    snapshot() {
+      attachments.beginPass()
+      return withVaultHost(host => parseVaultState(host.snapshot()))
+    },
     parse: value => parseVaultState(value),
     merge: mergeVaultStates,
     apply: next => withVaultHost(host => host.applyWorkspace(next)),

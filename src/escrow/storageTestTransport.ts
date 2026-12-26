@@ -12,6 +12,7 @@ export class EscrowTestServer {
     head: EscrowHead
   }[] = []
   pinned: (string | undefined)[] = []
+  supportsDelete = false
   failPack = false
   dropRootAck = false
   loseProviderOnPack = false
@@ -88,7 +89,8 @@ export class EscrowTestServer {
               thisServer.heads.set(id, heads)
             }
             if (message.type === 'escrow_hello')
-              deliver(room, id, { v: 1, type: 'escrow_provider', version: 1, maxBlob: 32 * 1024 * 1024 })
+              deliver(room, id, { v: 1, type: 'escrow_provider', version: 1, maxBlob: 32 * 1024 * 1024,
+                ...(thisServer.supportsDelete && { features: ['delete'] }) })
             else if (message.type === 'escrow_get')
               deliver(room, id, {
                 v: 1,
@@ -97,6 +99,13 @@ export class EscrowTestServer {
                 slot: message.slot,
                 head: heads.get(message.slot) ?? null,
               })
+            else if (message.type === 'escrow_delete' && thisServer.supportsDelete) {
+              const current = heads.get(message.slot)
+              if (!current || await headHash(current) !== message.head) return
+              heads.delete(message.slot)
+              thisServer.blobs.delete(current.cid)
+              deliver(room, id, { v: 1, type: 'escrow_deleted', id: message.id, slot: message.slot })
+            }
             else if (message.type === 'escrow_put') {
               const head = message.head
               thisServer.putLog.push({ provider: id, head })

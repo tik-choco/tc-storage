@@ -1,7 +1,7 @@
 import { resolveLocale } from '@tik-choco/mistvault'
 
 const en = {
-  description: 'Back up your folder tree, folder keys and file contents up to 32 MiB each. Use the same code in other TC apps. Changes apply immediately.',
+  description: 'Back up your folder tree, folder keys and file contents up to 280 MiB each. Use the same code in other TC apps. Changes apply immediately.',
   invalid: 'Invalid TC Storage vault checkpoint',
   invalidPart: 'Invalid file content or checksum',
   missing: 'File content is unavailable',
@@ -13,14 +13,14 @@ const en = {
   full: 'Storage full', storageFull: 'There is not enough space on this device. Free up space and try again.',
   unreachable: 'The storage device could not be reached. The file opens once it is connected.',
   notStored: 'Another device has not stored this file yet. Open TC Storage on the device that has it.',
-  tooLarge: 'This file is over 32 MiB, so it stays only on the device where it was added.',
+  tooLarge: 'This file is over 280 MiB, so it stays only on the device where it was added.',
   remote: 'Not downloaded', elsewhere: 'On another device', localOnly: 'This device only',
   remoteTitle: 'Opens from storage when you select it', localOnlyTitle: 'Not available on your other devices', keepOffline: 'Keep offline',
 }
 const messages = {
   en,
   ja: {
-    description: 'フォルダー構成、フォルダーキー、各32 MiBまでのファイル内容をバックアップします。他のTCアプリと同じコードを使えます。変更はすぐに反映されます。',
+    description: 'フォルダー構成、フォルダーキー、各280 MiBまでのファイル内容をバックアップします。他のTCアプリと同じコードを使えます。変更はすぐに反映されます。',
     invalid: 'TC Storageの保管庫データが無効です', invalidPart: 'ファイル内容またはチェックサムが無効です',
     missing: 'ファイル内容を取得できません', missingKey: '復元したファイルのフォルダーキーが見つかりません',
     persistKeys: 'この端末にフォルダーキーを保存できませんでした', persistWorkspace: 'この端末にワークスペースを保存できませんでした',
@@ -29,12 +29,12 @@ const messages = {
     full: '空き容量不足', storageFull: 'この端末の空き容量が不足しています。空きを増やしてから、もう一度お試しください。',
     unreachable: '保管先に接続できません。接続できるとファイルを開けます。',
     notStored: '別の端末からまだ預けられていません。このファイルを持つ端末でTC Storageを開いてください。',
-    tooLarge: '32 MiBを超えるため、追加した端末だけにあります。',
+    tooLarge: '280 MiBを超えるため、追加した端末だけにあります。',
     remote: '未取得', elsewhere: '別の端末のみ', localOnly: 'この端末のみ',
     remoteTitle: '開くと保管先から取得します', localOnlyTitle: '別の端末では開けません', keepOffline: 'オフラインで使う',
   },
   'zh-CN': {
-    description: '备份文件夹结构、文件夹密钥和每个不超过 32 MiB 的文件内容。其他 TC 应用也可使用同一代码。更改立即生效。',
+    description: '备份文件夹结构、文件夹密钥和每个不超过 280 MiB 的文件内容。其他 TC 应用也可使用同一代码。更改立即生效。',
     invalid: 'TC Storage 保管库数据无效', invalidPart: '文件内容或校验和无效', missing: '文件内容不可用',
     missingKey: '缺少恢复文件所需的文件夹密钥', persistKeys: '无法在此设备上保存文件夹密钥', persistWorkspace: '无法在此设备上保存工作区',
     collision: '分布式保管库房间必须与主房间、已加入的房间和共享文件夹房间不同。',
@@ -42,12 +42,12 @@ const messages = {
     full: '空间不足', storageFull: '此设备的可用空间不足。请释放空间后重试。',
     unreachable: '无法连接存储位置。连接后即可打开文件。',
     notStored: '其他设备尚未存入此文件。请在拥有该文件的设备上打开 TC Storage。',
-    tooLarge: '文件超过 32 MiB，仅保留在添加它的设备上。',
+    tooLarge: '文件超过 280 MiB，仅保留在添加它的设备上。',
     remote: '未下载', elsewhere: '仅在其他设备', localOnly: '仅此设备',
     remoteTitle: '打开时从存储位置获取', localOnlyTitle: '无法在其他设备上打开', keepOffline: '离线使用',
   },
   'zh-TW': {
-    description: '備份資料夾結構、資料夾金鑰及每個不超過 32 MiB 的檔案內容。其他 TC 應用程式也可使用同一組代碼。變更立即生效。',
+    description: '備份資料夾結構、資料夾金鑰及每個不超過 280 MiB 的檔案內容。其他 TC 應用程式也可使用同一組代碼。變更立即生效。',
     invalid: 'TC Storage 保管庫資料無效', invalidPart: '檔案內容或校驗碼無效', missing: '無法取得檔案內容',
     missingKey: '缺少還原檔案所需的資料夾金鑰', persistKeys: '無法在此裝置上儲存資料夾金鑰', persistWorkspace: '無法在此裝置上儲存工作區',
     collision: '分散式保管庫房間必須與主房間、已加入的房間及共用資料夾房間不同。',
@@ -55,7 +55,7 @@ const messages = {
     full: '空間不足', storageFull: '此裝置的可用空間不足。請釋放空間後重試。',
     unreachable: '無法連線至儲存位置。連線後即可開啟檔案。',
     notStored: '其他裝置尚未存入此檔案。請在擁有該檔案的裝置上開啟 TC Storage。',
-    tooLarge: '檔案超過 32 MiB，僅保留在新增它的裝置上。',
+    tooLarge: '檔案超過 280 MiB，僅保留在新增它的裝置上。',
     remote: '未下載', elsewhere: '僅在其他裝置', localOnly: '僅此裝置',
     remoteTitle: '開啟時從儲存位置取得', localOnlyTitle: '無法在其他裝置上開啟', keepOffline: '離線使用',
   },

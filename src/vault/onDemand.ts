@@ -1,4 +1,6 @@
-import { DEFAULT_MAX_PART_BYTES, deriveAutoRoom, derivePartKeys, EscrowClient, loadAppState, loadSettings, PART_SCHEMA, type EscrowTransport, type VaultParts } from '@tik-choco/mistvault'
+import { deriveAutoRoom, derivePartKeys, EscrowClient, loadAppState, loadSettings, PART_SCHEMA, type EscrowTransport, type VaultParts } from '@tik-choco/mistvault'
+import { MAX_STORED_FILE_BYTES } from '../storage/fileIO.js'
+import { fileParts, wholeFileId } from './chunks.js'
 import { sha256Hex } from '../crypto/crypto.js'
 import type { FileRecord } from '../storage/domain.js'
 import { isStorageFull, RemoteContentError, StorageFullError } from '../util/errors.js'
@@ -9,7 +11,7 @@ import type { VaultState } from './state.js'
 
 export const vaultApp = 'tc-storage'
 export const partId = (file: Pick<FileRecord, 'checksum'>) => 'f:' + file.checksum
-export const fitsVault = (file: Pick<FileRecord, 'size'>) => file.size <= DEFAULT_MAX_PART_BYTES
+export const fitsVault = (file: Pick<FileRecord, 'size'>) => Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= MAX_STORED_FILE_BYTES
 
 /** Where the personal vault lives, or undefined while it is off. */
 export function vaultDestination(): { code: string; room?: string } | undefined {
@@ -55,7 +57,7 @@ function notifyPendingSaves() {
 // does not hold. Only files that the vault lacks and this device could have provided matter here.
 const unread = new Set<string>()
 export function omittedFiles(): string[] {
-  const omitted = new Set(loadAppState(vaultApp).omitted)
+  const omitted = new Set(loadAppState(vaultApp).omitted.map(wholeFileId))
   if (omitted.size === 0) return []
   const host = currentVaultHost()
   if (!host) return []
@@ -136,10 +138,18 @@ export async function fetchVaultFile(
   const client = new EscrowClient(leased(source), room, { canPut: () => false })
   try {
     if (!await client.waitForProvider(timeouts.provider)) throw new RemoteContentError(text.unreachable)
-    const latest = await client.fetchLatestWithKeys(derivePartKeys(vaultApp, code, id), timeouts.fetch)
-    if (!latest) throw new RemoteContentError(text.notStored)
-    const bytes = latest.plaintext
-    if (latest.head.schema !== PART_SCHEMA || bytes.length !== file.size || await sha256Hex(bytes) !== file.checksum) throw new RemoteContentError(text.invalidPart)
+    const chunks = fileParts(id, file.size)
+    let bytes: Uint8Array | undefined = chunks.length > 1 ? new Uint8Array(file.size) : undefined
+    let offset = 0
+    for (const chunk of chunks) {
+      const latest = await client.fetchLatestWithKeys(derivePartKeys(vaultApp, code, chunk.id), timeouts.fetch)
+      if (!latest) throw new RemoteContentError(text.notStored)
+      if (latest.head.schema !== PART_SCHEMA || latest.plaintext.length !== chunk.size) throw new RemoteContentError(text.invalidPart)
+      if (bytes) bytes.set(latest.plaintext, offset)
+      else bytes = latest.plaintext
+      offset += chunk.size
+    }
+    if (!bytes || await sha256Hex(bytes) !== file.checksum) throw new RemoteContentError(text.invalidPart)
     claim.phase = 'unsaved'
     notifyPendingSaves()
     return bytes

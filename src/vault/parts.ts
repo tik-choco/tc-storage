@@ -1,4 +1,5 @@
-import { DEFAULT_MAX_PART_BYTES, type VaultParts } from '@tik-choco/mistvault'
+import type { VaultParts } from '@tik-choco/mistvault'
+import { MAX_STORED_FILE_BYTES } from '../storage/fileIO.js'
 import { sha256Hex } from '../crypto/crypto.js'
 import { isInTrash } from '../storage/trash.js'
 import { withVaultHost, type VaultHost } from './host.js'
@@ -45,7 +46,7 @@ export const parts: VaultParts<VaultState> = {
   },
   async write(id, bytes) {
     const hash = checksum(id)
-    if (bytes.length > DEFAULT_MAX_PART_BYTES || await sha256Hex(bytes) !== hash) throw new Error(vaultText().invalidPart)
+    if (bytes.length > MAX_STORED_FILE_BYTES || await sha256Hex(bytes) !== hash) throw new Error(vaultText().invalidPart)
     await withVaultHost(async host => {
       const files = references(host, hash)
       if (files.some(f => f.size !== bytes.length)) throw new Error(vaultText().invalidPart)

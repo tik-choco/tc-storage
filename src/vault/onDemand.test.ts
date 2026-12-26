@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createVault, generateVaultCode, loadAppState, saveSettings, sha256, type EscrowTransport } from '@tik-choco/mistvault'
+import { createVault, generateVaultCode, loadAppState, saveAppState, saveSettings, sha256, type EscrowTransport } from '@tik-choco/mistvault'
 import { fileContentFailureMessage, makeFileLoadFailure } from '../app/fileContentFailure.js'
 import { createFileContentActions } from '../app/appFileContentActions.js'
 import type { SetState } from '../app/appControllerTypes.js'
@@ -13,9 +13,11 @@ import { RemoteContentError, StorageFullError } from '../util/errors.js'
 import { createVaultAdapter } from './adapter.js'
 import { registerVaultHost } from './host.js'
 import { vaultText } from './i18n.js'
+import { vaultStorage } from './inventory.js'
 import { restoredFileCid } from './localContent.js'
 import { setOfflineItem } from './offline.js'
 import { fetchVaultFile, omittedFiles, onDemandParts, pendingSaves, subscribePendingSaves, vaultDestination } from './onDemand.js'
+import { fileParts } from './chunks.js'
 import { parts } from './parts.js'
 import { filePlacement } from './placement.js'
 
@@ -24,7 +26,7 @@ vi.mock('../storage/mistStorage.js', async original => ({ ...await original<obje
   loadMistModule: async () => mist, saveEncryptedFileToMist: mist.save }))
 vi.mock('preact/hooks', async original => ({ ...await original<object>(), useCallback: (f: unknown) => f }))
 
-const at = '2025-01-01T00:00:00.000Z', limit = 32 * 1024 * 1024
+const at = '2025-01-01T00:00:00.000Z', limit = 280 * 1024 * 1024 + 1
 const folder = makeFolder({ id: 'dir', name: 'Folder', parentId: null, roomId: 'app', nodeId: 'a', color: 'blue', now: at })
 async function makeFile(id: string, body: string) {
   const bytes = new TextEncoder().encode(body)
@@ -65,9 +67,9 @@ beforeEach(() => {
 afterEach(() => { for (const off of cleanup.splice(0).reverse()) off(); vi.unstubAllGlobals() })
 
 /** One browser: its own localStorage, workspace, reader and vault session. */
-function device(snapshot: StorageSnapshot, keys: Record<string, string>) {
+function device(snapshot: StorageSnapshot, keys: Record<string, string>, legacy = false, storage = newStorage()) {
   for (const off of cleanup.splice(0).reverse()) off()
-  vi.stubGlobal('localStorage', newStorage())
+  vi.stubGlobal('localStorage', storage)
   saveSettings({ v: 1, mode: 'auto', room: '', rev: 0, code }, localStorage)
   const workspace = cell(snapshot), folderKeys = cell(keys), cache = cell<Record<string, string>>({})
   const setters = useWorkspaceSetters(workspace.ref, workspace.set, folderKeys.ref, folderKeys.set)
@@ -84,7 +86,10 @@ function device(snapshot: StorageSnapshot, keys: Record<string, string>) {
   cleanup.push(registerVaultHost(createWorkspaceVaultHost({ current: { ...setters, snapshotRef: workspace.ref, folderKeysRef: folderKeys.ref,
     fileContentCacheRef: cache.ref, setFileContentCache: cache.set, roomIds: ['app'], nodeId: 'a',
     hasPinnedFileContent: reader.hasPinnedFileContent, ensureFileContent: reader.ensureFileContent } })))
-  const vault = createVault({ adapter: createVaultAdapter(onDemandParts(parts)), storage: localStorage, transport: () => transport })
+  const contents = onDemandParts(parts)
+  const adapter = createVaultAdapter(contents)
+  if (legacy) adapter.parts = contents // v1: one oversized f: entry, omitted by mistvault
+  const vault = createVault({ adapter, storage: legacy ? storage : vaultStorage(storage), transport: () => transport, partGcGraceMs: provider.supportsDelete ? 0 : undefined })
   cleanup.push(() => vault.dispose())
   const file = (id: string) => workspace.ref.current.files.find(f => f.id === id)!
   return { ...setters, workspace, cache, reader, vault, file, transport }
@@ -288,3 +293,100 @@ it('reports only files other devices cannot get', async () => {
   expect(filePlacement(big, { ...vault, local: false, shared: false })).toBe('elsewhere')
   expect(filePlacement(one, { ...vault, local: false, shared: false })).toBe('remote')
 })
+
+async function largeFile(size = 32 * 1024 ** 2 + 1) {
+  const bytes = new Uint8Array(size)
+  bytes[0] = 1
+  bytes[bytes.length - 1] = 2
+  return { ...one, size: bytes.length, checksum: await sha256(bytes), dataUrl: bytesToDataUrl(bytes, one.mimeType) }
+}
+
+it('opens a split file after a legacy device saves a rename, then installs it once', async () => {
+  // Opt into the full-size run on machines with enough memory for three simulated devices.
+  const big = await largeFile(import.meta.env.VITE_TEST_VAULT_MAX === '1' ? 280 * 1024 ** 2 : undefined)
+  const count = fileParts('f:' + big.checksum, big.size).length
+  await storedByFirstDevice({ ...full, files: [big, two] })
+  expect(partPuts()).toBe(count + 1)
+  expect(omittedFiles()).toEqual([])
+  const storage = vaultStorage()
+  const saved = loadAppState('tc-storage', storage)
+  const id = 'f:' + big.checksum
+  saveAppState('tc-storage', { ...saved, omitted: fileParts(id, big.size).map(chunk => chunk.id) }, storage)
+  expect(omittedFiles()).toEqual([id])
+  saveAppState('tc-storage', saved, storage)
+  const legacy = device(empty, {}, true)
+  await legacy.vault.restoreNow()
+  expect((await legacy.reader.ensureFileContent(legacy.file('two'))).dataUrl).toBe(two.dataUrl)
+  await legacy.vault.restoreNow()
+  legacy.setSnapshot(s => ({ ...s, files: s.files.map(f => f.id === big.id
+    ? stampFilePatch(f, { name: 'renamed' }, '2025-01-02T00:00:00.000Z', 'b') : f) }))
+  await legacy.vault.saveNow()
+  expect(legacy.vault.getView().status).toBe('saved')
+  expect(loadAppState('tc-storage').omitted).toContain('f:' + big.checksum)
+
+  const second = device(empty, {})
+  const downloads = vi.spyOn(second.transport, 'storageGet')
+  await second.vault.restoreNow()
+  const file = second.file(big.id)
+  expect(file.name).toBe('renamed')
+  expect(second.cache.ref.current).toEqual({})
+  expect(filePlacement(file, { active: true, omitted: new Set(), local: false, shared: false })).toBe('remote')
+  downloads.mockClear()
+  const opened = await second.reader.ensureFileContent(file)
+  expect(downloads).toHaveBeenCalledTimes(count)
+  expect(opened.dataUrl === big.dataUrl).toBe(true)
+  expect(pendingSaves().get('f:' + big.checksum)).toBe('unsaved')
+  mist.save.mockClear()
+  await second.vault.restoreNow()
+  expect(mist.save).toHaveBeenCalledOnce()
+  expect(restoredFileCid(file, 'key')).toBe('local-copy')
+  expect(pendingSaves().has('f:' + big.checksum)).toBe(false)
+  expect(partPuts()).toBe(count + 1)
+}, 120000)
+
+it('keeps chunks in trash and collects every unreferenced slot after purge', async () => {
+  provider.supportsDelete = true
+  const big = await largeFile()
+  const deletedAt = new Date().toISOString()
+  const deleted = stampFilePatch(big, { deletedAt }, deletedAt, 'a')
+  const original = await storedByFirstDevice({ ...full, files: [deleted, two] })
+  const disk = localStorage
+  expect(Object.keys(loadAppState('tc-storage', disk).parts)).toEqual(['f:' + two.checksum])
+  const legacy = device(original.workspace.ref.current, { dir: 'key' }, true, disk)
+  await legacy.vault.restoreNow()
+  legacy.setSnapshot(s => ({ ...s, files: s.files.map(f => f.id === two.id
+    ? stampFilePatch(f, { name: 'legacy' }, '2025-01-02T00:00:00.000Z', 'b') : f) }))
+  await legacy.vault.saveNow()
+  expect(legacy.vault.getView().status).toBe('saved')
+  const first = device(legacy.workspace.ref.current, { dir: 'key' }, false, disk)
+  await first.vault.restoreNow()
+  expect(Object.keys(loadAppState('tc-storage', vaultStorage(disk)).parts)).toHaveLength(3)
+  const slots = provider.putLog.filter(p => p.head.schema === 'tc-vault/part/1' && p.head.size > 1024).map(p => p.head.slot)
+  expect(slots).toHaveLength(fileParts('f:' + big.checksum, big.size).length)
+  const heads = provider.heads.get('provider-a')!
+  expect(slots.every(slot => heads.has(slot))).toBe(true)
+  first.setSnapshot(s => purgeFromTrash(s, [{ type: 'file', id: big.id }], new Date().toISOString(), 'a').snapshot)
+  await first.vault.saveNow()
+  await vi.waitFor(() => expect(slots.some(slot => heads.has(slot))).toBe(false))
+  expect([...heads.values()].filter(head => head.schema === 'tc-vault/part/1')).toHaveLength(1)
+}, 120000)
+
+it('never installs a prefix and retries missing chunks for offline files', async () => {
+  const big = await largeFile()
+  await storedByFirstDevice({ ...full, files: [big] })
+  const heads = provider.heads.get('provider-a')!
+  const tail = provider.putLog.find(p => p.head.schema === 'tc-vault/part/1' && p.head.size < 16 * 1024 ** 2)!.head
+  heads.delete(tail.slot)
+  const second = device(empty, {})
+  setOfflineItem(big.id, true)
+  await second.vault.restoreNow()
+  expect(second.vault.getView().parts.pending).toBe(1)
+  await expect(second.reader.ensureFileContent(second.file(big.id))).rejects.toThrow(vaultText().notStored)
+  expect(second.cache.ref.current).toEqual({})
+  expect(mist.save).not.toHaveBeenCalled()
+  heads.set(tail.slot, tail)
+  await second.vault.restoreNow()
+  expect(second.vault.getView().parts.pending).toBe(0)
+  expect(mist.save).toHaveBeenCalledOnce()
+  expect(Object.values(second.cache.ref.current)[0] === big.dataUrl).toBe(true)
+}, 30000)

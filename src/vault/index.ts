@@ -3,6 +3,7 @@ import type { FileRecord } from '../storage/domain.js'
 import { bytesToDataUrl } from '../storage/fileIO.js'
 import { createVaultAdapter } from './adapter.js'
 import { appRoomConflict } from './host.js'
+import { vaultStorage, watchVaultStorage } from './inventory.js'
 import { fetchVaultFile, omittedFiles, onDemandParts, vaultDestination } from './onDemand.js'
 import { parts } from './parts.js'
 import { createVaultTransport } from './transport.js'
@@ -11,13 +12,15 @@ import { createVaultTransport } from './transport.js'
 let shared: EscrowTransport | undefined
 const transport = () => shared ??= createVaultTransport()
 
-const controller = createVault({ adapter: createVaultAdapter(onDemandParts(parts)), transport })
+const stopWatchingStorage = watchVaultStorage()
+const controller = createVault({ storage: vaultStorage(), adapter: createVaultAdapter(onDemandParts(parts)), transport })
 
 const visible = (view: VaultView): VaultView => view.parts.omitted
   ? { ...view, parts: { ...view.parts, omitted: omittedFiles().length } } : view
 
 export const vault: VaultController = {
   ...controller,
+  dispose() { stopWatchingStorage(); controller.dispose() },
   getView: () => visible(controller.getView()),
   subscribe: cb => controller.subscribe(view => cb(visible(view))),
   configure(mode, room) {
