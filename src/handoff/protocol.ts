@@ -3,7 +3,11 @@ import { toArrayBuffer } from '../crypto/cryptoEncoding.js'
 
 export const MAX_FRAME = 16 * 1024
 export const CHUNK_BYTES = 15 * 1024
+// Protocol 1 receivers acknowledge every 8 chunks. Waiting for each of those ACKs costs about
+// three round trips per 120 KiB (0.2 MiB/s at 200 ms), so keep three groups in flight. Released
+// protocol 1 receivers fail once 32 frames wait in their queue; never exceed that.
 export const WINDOW_CHUNKS = 8
+export const LEGACY_WINDOW_CHUNKS = 3 * WINDOW_CHUNKS
 // Resumable (protocol 2) peers. The window bounds unacknowledged plaintext on both
 // sides to 960 KiB, below mistlib's 1 MiB bufferedAmount high watermark.
 export const RESUMABLE_WINDOW_CHUNKS = 64

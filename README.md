@@ -32,6 +32,7 @@ The app provides a drive-like interface for files and folders.
 - Files added to a TC Storage folder are still processed in memory and are limited to 280 MiB each.
 
 `scripts/handoff-large.mjs` checks this path in real browsers with synthetic files.
+[docs/transfer-speed.md](docs/transfer-speed.md) records measured speeds and what limits them.
 
 ## Folder Sync
 

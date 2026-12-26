@@ -6,6 +6,9 @@
 //   PLAYWRIGHT_CORE=/path/to/playwright-core node scripts/handoff-large.mjs
 //
 // SIZE_MB=1024  SAVE=picker|opfs  CUTS=0..n  BROWSER=chromium|firefox|webkit  DIST=dist
+// RECEIVER_DIST=dir  another build on the receiving side (old and new versions together)
+// CPU=6  slow down both Chromium pages like a phone
+// Localhost has no latency. See docs/transfer-speed.md for measuring with a simulated network.
 // MODE=handoff|upload   "upload" measures adding FILES files to a TC Storage folder instead.
 // Synthetic data is written below TMPDIR and removed at the end.
 import { createHash, randomBytes } from 'node:crypto'
@@ -22,7 +25,7 @@ const MiB = 1024 ** 2, BLOCK = 64 * MiB
 const size = Number(env.SIZE_MB ?? 1024) * MiB + 123
 const mode = env.MODE ?? 'handoff', save = env.SAVE ?? 'picker', cuts = Number(env.CUTS ?? 0), fileCount = Number(env.FILES ?? 1)
 const kind = env.BROWSER ?? 'chromium', receiverKind = env.RECEIVER ?? kind
-const dist = resolve(env.DIST ?? 'dist')
+const dist = resolve(env.DIST ?? 'dist'), receiverDist = resolve(env.RECEIVER_DIST ?? dist)
 const work = mkdtempSync(join(tmpdir(), 'handoff-large-'))
 const delay = ms => new Promise(r => setTimeout(r, ms))
 const log = (...values) => console.log(new Date().toISOString().slice(11, 19), ...values)
@@ -43,15 +46,19 @@ async function makeFile(path) {
   return { path, whole: whole.digest('hex'), blocks }
 }
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' }
-const server = createServer(async (request, response) => {
-  const path = new URL(request.url, 'http://x').pathname
-  try {
-    const body = await readFile(join(dist, path === '/' ? 'index.html' : path))
-    response.writeHead(200, { 'content-type': types[extname(path) || '.html'] ?? 'application/octet-stream' }).end(body)
-  } catch { response.writeHead(404).end() }
-})
-await new Promise(r => server.listen(0, '127.0.0.1', r))
-const origin = 'http://localhost:' + server.address().port
+const serve = async root => {
+  const server = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://x').pathname
+    try {
+      const body = await readFile(join(root, path === '/' ? 'index.html' : path))
+      response.writeHead(200, { 'content-type': types[extname(path) || '.html'] ?? 'application/octet-stream' }).end(body)
+    } catch { response.writeHead(404).end() }
+  })
+  await new Promise(r => server.listen(0, '127.0.0.1', r))
+  return { server, origin: 'http://localhost:' + server.address().port }
+}
+const main = await serve(dist), other = receiverDist === dist ? main : await serve(receiverDist)
+const origin = main.origin, servers = new Set([main.server, other.server])
 
 // Minimal in-process Nostr relay shared by both browsers.
 const subscriptions = new Map(), retained = []
@@ -99,7 +106,7 @@ async function launch(name, type) {
   const context = await playwright[type].launchPersistentContext(profile, {
     headless: true, locale: 'en-US', acceptDownloads: true, downloadsPath: join(work, name + '-downloads'),
   })
-  await context.route(url => url.origin !== origin, route => route.request().url().endsWith('/relays.json')
+  await context.route(url => url.origin !== origin && url.origin !== other.origin, route => route.request().url().endsWith('/relays.json')
     ? route.fulfill({ json: ['wss://relay.test.invalid'], headers: { 'access-control-allow-origin': '*' } }) : route.abort())
   await context.routeWebSocket(/.*/, relay)
   await context.addInitScript(picker => {
@@ -111,6 +118,7 @@ async function launch(name, type) {
     else { delete window.showSaveFilePicker; delete window.showDirectoryPicker }
   }, save === 'picker')
   const page = context.pages()[0] ?? await context.newPage()
+  if (env.CPU && type === 'chromium') await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: Number(env.CPU) })
   page.on('pageerror', error => log(name, 'page error:', error.message))
   if (env.DEBUG) page.on('console', message => log(name, message.text().slice(0, 300)))
   const entry = { name, context, page, marker: profile, base: 0, peak: { total: 0, renderer: 0 } }
@@ -139,7 +147,7 @@ async function handoff() {
   await settle(sender)
   await sender.page.locator('.quick-handoff-file-picker input').setInputFiles(source.path)
   const link = await sender.page.locator('.file-share-key input').inputValue({ timeout: 30_000 })
-  await receiver.page.goto(link)
+  await receiver.page.goto(link.replace(origin, other.origin))
   const accept = receiver.page.locator('.quick-handoff-accept')
   await accept.waitFor({ timeout: 60_000 })
   await settle(receiver)
@@ -219,5 +227,6 @@ catch (error) {
 } finally {
   sampling = false; await sampler
   for (const { context } of pages) await context.close().catch(() => {})
-  server.close(); rmSync(work, { recursive: true, force: true })
+  for (const server of servers) server.close()
+  rmSync(work, { recursive: true, force: true })
 }

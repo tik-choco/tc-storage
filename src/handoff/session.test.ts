@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHandoffLink } from './handoffLink.js'
-import { CHUNK_BYTES, chunkRange, FrameType, MAX_FRAME, RESUMABLE_WINDOW_CHUNKS, WINDOW_CHUNKS } from './protocol.js'
+import { CHUNK_BYTES, chunkRange, FrameType, LEGACY_WINDOW_CHUNKS, MAX_FRAME, RESUMABLE_WINDOW_CHUNKS, WINDOW_CHUNKS } from './protocol.js'
 import { sourceFromFile, startReceiver, startSender, type HandoffSession, type HandoffSink, type HandoffSource, type HandoffState, type HandoffTransport } from './session.js'
 
 type Endpoint = { room: string; message: (peer: string, bytes: Uint8Array) => void; peer: (id: string, connected: boolean) => void }
@@ -109,7 +109,7 @@ describe('ephemeral direct transfer', () => {
     expect(sink.finish).toHaveBeenCalledOnce()
     expect(sink.abort).not.toHaveBeenCalled()
     expect(slice).toHaveBeenCalled(); expect(fullRead).not.toHaveBeenCalled()
-    expect(p.net.maxBacklog).toBeLessThanOrEqual(legacy ? WINDOW_CHUNKS : RESUMABLE_WINDOW_CHUNKS)
+    expect(p.net.maxBacklog).toBeLessThanOrEqual(legacy ? LEGACY_WINDOW_CHUNKS : RESUMABLE_WINDOW_CHUNKS)
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
     expect(p.net.peers.size).toBe(0)
   }, 15000)
@@ -157,6 +157,27 @@ describe('ephemeral direct transfer', () => {
     expect(s.phase).not.toBe('done'); expect(r.phase).toBe('cancelled')
     expect(sink.abort).toHaveBeenCalledOnce(); expect(sink.finish).not.toHaveBeenCalled()
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
+  })
+  it('keeps several ACK groups in flight to a protocol 1 receiver without overflowing its queue', async () => {
+    const chunks = LEGACY_WINDOW_CHUNKS * 4 + 3
+    const p = pair([new File([new Uint8Array(CHUNK_BYTES * chunks)], 'old.bin')], 5000, { legacy: true })
+    const unacknowledged: number[] = [], acks: number[] = []
+    let sent = 0, acked = 0
+    p.net.filter((_from, _to, bytes) => {
+      const chunk = new DataView(bytes.buffer, bytes.byteOffset).getUint32(6)
+      if (bytes[1] === FrameType.Data) { sent = chunk + 1; unacknowledged.push(sent - acked) }
+      if (bytes[1] === FrameType.Ack) { acks.push(chunk); acked = chunk }
+      return true
+    })
+    await vi.waitFor(() => expect(p.r?.phase).toBe('confirm'))
+    const out = makeSink()
+    // A slow disk lets the sender fill its whole window.
+    out.write.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 1)))
+    await p.receiver.accept(async () => out.sink)
+    await expect(p.sender.finished).resolves.toMatchObject({ phase: 'done' })
+    expect(Math.max(...unacknowledged)).toBe(LEGACY_WINDOW_CHUNKS)
+    expect(LEGACY_WINDOW_CHUNKS).toBeLessThan(32) // Queue limit of released protocol 1 receivers.
+    expect(acks).toEqual([...Array.from({ length: Math.floor(chunks / WINDOW_CHUNKS) }, (_, i) => (i + 1) * WINDOW_CHUNKS), chunks])
   })
   it('times out without ACKs and tears down both sessions', async () => {
     const p = pair([new File([new Uint8Array(CHUNK_BYTES * 20)], 'lost.bin')], 100, { legacy: true })

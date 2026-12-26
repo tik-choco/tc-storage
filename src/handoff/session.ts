@@ -1,5 +1,5 @@
 import { b64u, unb64u, type HandoffLink } from './handoffLink.js'
-import { CHUNK_BYTES, chunkRange, FrameType as T, HandoffKeys, jsonBytes, LinkInterruptedError, MAX_FRAME, proofBytes, readJson, RESUMABLE_ACK_CHUNKS, RESUMABLE_WINDOW_CHUNKS, validateManifest, WINDOW_CHUNKS, type FileInfo, type Frame, type FrameCodec, type FrameKind } from './protocol.js'
+import { CHUNK_BYTES, chunkRange, FrameType as T, HandoffKeys, jsonBytes, LEGACY_WINDOW_CHUNKS, LinkInterruptedError, MAX_FRAME, proofBytes, readJson, RESUMABLE_ACK_CHUNKS, RESUMABLE_WINDOW_CHUNKS, validateManifest, WINDOW_CHUNKS, type FileInfo, type Frame, type FrameCodec, type FrameKind } from './protocol.js'
 import { Sha256 } from './sha256.js'
 
 export interface HandoffTransport {
@@ -423,7 +423,7 @@ class Session implements HandoffSession {
       await this.sendFrame(T.Done)
       return
     }
-    const window = this.resumable ? RESUMABLE_WINDOW_CHUNKS : WINDOW_CHUNKS
+    const window = this.resumable ? RESUMABLE_WINDOW_CHUNKS : LEGACY_WINDOW_CHUNKS
     const ackEvery = this.resumable ? RESUMABLE_ACK_CHUNKS : WINDOW_CHUNKS
     if (this.offset === source.size && this.acked === this.chunk) {
       const digest = this.hash.clone().digestHex()
