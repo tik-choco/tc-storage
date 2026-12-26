@@ -67,14 +67,17 @@ afterEach(async () => {
   expect(localStorageWrites).not.toHaveBeenCalled()
   vi.unstubAllGlobals()
 })
-function pair(files: (File | HandoffSource)[], idleMs = 1000, options: { legacy?: boolean; reconnectMs?: number } = {}) {
+function pair(files: (File | HandoffSource)[], idleMs = 1000, options: { legacy?: boolean; reconnectMs?: number; oldSender?: boolean; oldReceiver?: boolean } = {}) {
   const net = network(), link = createHandoffLink()
   if (options.legacy) delete link.p
+  if (options.oldSender) delete link.ack
+  const receiverLink = { ...link }
+  if (options.oldReceiver) delete receiverLink.ack
   const timing = { idleMs, reconnectMs: options.reconnectMs, retryMs: 50 }
   const a = net.transport('sender'), b = net.transport('receiver')
   let s: HandoffState | undefined, r: HandoffState | undefined
   const sender = startSender({ link, transport: a.api, ...timing, update: state => { s = state } }, files.map(file => file instanceof File ? sourceFromFile(file) : file))
-  const receiver = startReceiver({ link, transport: b.api, ...timing, update: state => { r = state } })
+  const receiver = startReceiver({ link: receiverLink, transport: b.api, ...timing, update: state => { r = state } })
   sessions.push(sender, receiver)
   return { net, link, a, b, sender, receiver, get s() { return s }, get r() { return r } }
 }
@@ -157,6 +160,25 @@ describe('ephemeral direct transfer', () => {
     expect(s.phase).not.toBe('done'); expect(r.phase).toBe('cancelled')
     expect(sink.abort).toHaveBeenCalledOnce(); expect(sink.finish).not.toHaveBeenCalled()
     expect(p.a.leave).toHaveBeenCalledOnce(); expect(p.b.leave).toHaveBeenCalledOnce()
+  })
+  it.each([
+    { oldSender: false, oldReceiver: false, interval: 8 },
+    { oldSender: true, oldReceiver: false, interval: 16 },
+    { oldSender: false, oldReceiver: true, interval: 16 },
+  ])('uses compatible protocol 2 checkpoints ($oldSender, $oldReceiver)', async options => {
+    const data = pattern(CHUNK_BYTES * 80 + 73)
+    const p = pair([new File([data], 'dummy.bin')], 5000, options)
+    const acks: number[] = []
+    p.net.filter((_from, _to, bytes) => {
+      if (bytes[1] === FrameType.Ack) acks.push(new DataView(bytes.buffer, bytes.byteOffset).getUint32(6))
+      return true
+    })
+    await ready(p)
+    const out = makeSink()
+    await p.receiver.accept(async () => out.sink)
+    await expect(p.sender.finished).resolves.toMatchObject({ phase: 'done' })
+    expect(acks).toEqual([...Array.from({ length: 80 / options.interval }, (_, i) => (i + 1) * options.interval), 81])
+    expect(await new Blob(out.chunks[0]).arrayBuffer()).toEqual(data.buffer)
   })
   it('keeps several ACK groups in flight to a protocol 1 receiver without overflowing its queue', async () => {
     const chunks = LEGACY_WINDOW_CHUNKS * 4 + 3

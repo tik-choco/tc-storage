@@ -18,6 +18,11 @@ describe('handoff links', () => {
     expect(() => decodeHandoffLink(encodeHandoffLink({ ...link, room: 'tc-storage-main' }, url), now)).toThrow()
     expect(() => decodeHandoffLink('#tc-handoff=bad', now)).toThrow()
   })
+  it('ignores unsupported ACK intervals in a link', () => {
+    const link = createHandoffLink()
+    const url = encodeHandoffLink(Object.assign(link, { ack: 0 }), 'https://dummy.invalid/')
+    expect(decodeHandoffLink(url).ack).toBeUndefined()
+  })
   it('removes the fragment synchronously, retaining path/query', () => {
     const url = new URL('https://example.test/app/?a=b#tc-handoff=secret')
     const replaceState = vi.fn((_state, _title, path: string) => { url.href = new URL(path, url).href })

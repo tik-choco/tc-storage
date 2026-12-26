@@ -22,7 +22,7 @@ connection path and whether the updated sender reaches 2,000 KB/s remain unverif
 
 ## Changes
 
-- Two current versions (protocol 2) already use a 960 KiB window, acknowledged every 16 chunks.
+- At the time of the browser measurements, two protocol 2 peers used a 960 KiB window, acknowledged every 16 chunks.
 - A current sender now keeps 24 chunks (360 KiB) in flight to a protocol 1 receiver. The receiver
   still acknowledges every 8 chunks. Released receivers fail when 32 frames are queued, so the
   window must stay below that.
@@ -68,3 +68,49 @@ ip route add default dev eth0   # WebRTC finds no address without a default rout
 tc qdisc add dev lo root netem delay 100ms limit 20000   # 200 ms round trip
 SIZE_MB=20 DIST=dist RECEIVER_DIST=/path/to/old/dist node scripts/handoff-large.mjs
 ```
+
+## Protocol 2 follow-up: separating ACK and send waits
+
+New senders advertise `ack: 8` in the link. A new receiver then acknowledges every 8 chunks
+(120 KiB) and the final partial group. Earlier protocol 2 senders require ACKs every 16 chunks,
+so links without this capability retain that interval. Earlier receivers ignore the field and
+their ACKs still match the new sender's checkpoints. Protocol 1 keeps its existing behavior.
+
+Run the in-process experiment from the project root after installing dependencies:
+
+```sh
+HANDOFF_FLOW=1 npx vitest run --dir scripts scripts/handoff-flow.test.ts
+```
+
+The test runs the encrypted sender and receiver with an in-memory sink and compares every
+byte of the same 4 MiB + 73 byte file. Each direction has a rate-limited FIFO with 100 ms
+one-way propagation and no loss. The 48-chunk case changes the window constant in the test.
+The 16-chunk baseline omits the new link field.
+
+- Speed covers the first data send call through processing the last data ACK.
+- ACK wait counts time with a full window and more data to send, ending when the sender
+  processes an advancing ACK. The link can still be draining queued frames during this wait.
+- Send wait counts time blocked on space in the simulated transmit queue. The production
+  mistlib call enqueues asynchronously and exposes no equivalent drain timing.
+- Peak counts admitted plaintext bytes still awaiting acknowledgement.
+
+| Rate (MiB/s) | Queue (KiB) | Window (chunks) | ACK interval | MiB/s | ACK wait (ms) | Send wait (ms) | Peak (KiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 1024 | 48 | 16 | 2.44 | 1335 | 0 | 720 |
+| 4 | 1024 | 64 | 16 | 3.04 | 1000 | 0 | 960 |
+| 4 | 1024 | 64 | 8 | 3.32 | 891 | 0 | 960 |
+| 1 | 1024 | 48 | 16 | 0.95 | 3664 | 0 | 720 |
+| 1 | 1024 | 64 | 16 | 0.95 | 3430 | 0 | 960 |
+| 1 | 1024 | 64 | 8 | 0.95 | 3313 | 0 | 960 |
+| 4 | 120 | 48 | 16 | 2.45 | 852 | 501 | 720 |
+| 4 | 120 | 64 | 16 | 3.05 | 501 | 533 | 960 |
+| 4 | 120 | 64 | 8 | 3.32 | 681 | 247 | 960 |
+
+With a 64-chunk window, the first 16 chunks take about 59 ms to serialize at 4 MiB/s.
+Adding 200 ms of propagation exceeds the roughly 235 ms needed to drain the whole window.
+An ACK after 8 chunks can return before the queue empties. This costs 35 ACKs per test
+file instead of 18. With the small queue, ACK wait increases while send wait decreases
+by more, as each ACK now releases a smaller burst. At 1 MiB/s the link stays busy either way.
+
+These are sample wall-clock measurements. The model omits browser scheduling, SCTP congestion
+control and disk I/O. It cannot predict the gain on a particular Wi-Fi connection.

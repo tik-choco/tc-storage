@@ -14,10 +14,12 @@ export function unb64u(value: string): Uint8Array<ArrayBuffer> {
 
 /** Sender capability. 2 = sliding window + resume. Older clients ignore the field. */
 export const HANDOFF_PROTOCOL = 2
-export interface HandoffLink { v: 1; room: string; key: string; exp: number; n?: string; p?: number }
+// Only advertise intervals that divide the original protocol 2 interval (16).
+const ACK_CHUNKS = 8
+export interface HandoffLink { v: 1; room: string; key: string; exp: number; n?: string; p?: number; ack?: typeof ACK_CHUNKS }
 export function createHandoffLink(now = Date.now(), name?: string): HandoffLink {
   return { v: 1, room: 'tch-' + hex(crypto.getRandomValues(new Uint8Array(16))), key: b64u(crypto.getRandomValues(new Uint8Array(32))),
-    exp: now + HANDOFF_LIFETIME, p: HANDOFF_PROTOCOL, ...(name ? { n: name.slice(0, 64) } : {}) }
+    exp: now + HANDOFF_LIFETIME, p: HANDOFF_PROTOCOL, ack: ACK_CHUNKS, ...(name ? { n: name.slice(0, 64) } : {}) }
 }
 export function encodeHandoffLink(link: HandoffLink, base = location.origin + location.pathname): string {
   const url = new URL(base)
@@ -36,7 +38,7 @@ export function decodeHandoffLink(value: string, now = Date.now()): HandoffLink 
   if (p.exp! <= now) throw new Error('Handoff link expired')
   // Bound the lifetime of untrusted links, allowing some clock skew.
   if (p.exp! > now + HANDOFF_LIFETIME + 60_000) throw new Error('Invalid handoff expiration')
-  return { v: 1, room: p.room, key: p.key, exp: p.exp!, n: p.n, p: p.p }
+  return { v: 1, room: p.room, key: p.key, exp: p.exp!, n: p.n, p: p.p, ack: p.ack === ACK_CHUNKS ? ACK_CHUNKS : undefined }
 }
 // Non-secret history marker: a reload after URL scrubbing must not silently boot the full app.
 export const GUEST_HISTORY_KEY = 'tcHandoffGuest'

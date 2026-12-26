@@ -414,6 +414,12 @@ class Session implements HandoffSession {
     }
     return this.block.bytes.subarray(start - this.block.start, end - this.block.start)
   }
+  // Earlier protocol 2 senders reject ACKs between their 16-chunk checkpoints.
+  // New senders advertise 8 and also retain every 16th checkpoint for older receivers.
+  private get ackEvery() {
+    if (!this.resumable) return WINDOW_CHUNKS
+    return this.options.link.ack ?? RESUMABLE_ACK_CHUNKS
+  }
   private async pump() {
     if (this.closed) return
     const source = this.sources![this.file]
@@ -424,7 +430,7 @@ class Session implements HandoffSession {
       return
     }
     const window = this.resumable ? RESUMABLE_WINDOW_CHUNKS : LEGACY_WINDOW_CHUNKS
-    const ackEvery = this.resumable ? RESUMABLE_ACK_CHUNKS : WINDOW_CHUNKS
+    const ackEvery = this.ackEvery
     if (this.offset === source.size && this.acked === this.chunk) {
       const digest = this.hash.clone().digestHex()
       if (source.checksum && source.checksum !== digest) throw new Error('Source checksum mismatch')
@@ -496,7 +502,7 @@ class Session implements HandoffSession {
       this.hash.update(frame.body)
       this.offset += frame.body.length; this.chunk++
       this.emit({ bytes: this.state.bytes + frame.body.length })
-      if (this.chunk % (this.resumable ? RESUMABLE_ACK_CHUNKS : WINDOW_CHUNKS) === 0 || this.offset === info.size) await this.sendFrame(T.Ack, noBody, this.file, this.chunk)
+      if (this.chunk % this.ackEvery === 0 || this.offset === info.size) await this.sendFrame(T.Ack, noBody, this.file, this.chunk)
     } else if (frame.type === T.FileEnd && info && frame.file === this.file && frame.chunk === this.chunk && this.offset === info.size) {
       if (readJson(frame.body) !== this.hash.clone().digestHex()) throw new Error('File checksum mismatch')
       this.idle()
