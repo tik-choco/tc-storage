@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createVault, generateVaultCode, loadAppState, saveSettings, sha256, type EscrowTransport } from '@tik-choco/mistvault'
+import { fileContentFailureMessage, makeFileLoadFailure } from '../app/fileContentFailure.js'
 import { createFileContentActions } from '../app/appFileContentActions.js'
 import type { SetState } from '../app/appControllerTypes.js'
 import { createWorkspaceVaultHost, useWorkspaceSetters } from '../app/useWorkspaceVault.js'
@@ -8,12 +9,13 @@ import { stampFilePatch } from '../storage/crdt.js'
 import { makeFileFromDataUrl, makeFolder, stripSnapshotFileContent, type StorageSnapshot } from '../storage/domain.js'
 import { bytesToDataUrl } from '../storage/fileIO.js'
 import { purgeFromTrash } from '../storage/trash.js'
-import { RemoteContentError } from '../util/errors.js'
+import { RemoteContentError, StorageFullError } from '../util/errors.js'
 import { createVaultAdapter } from './adapter.js'
 import { registerVaultHost } from './host.js'
 import { vaultText } from './i18n.js'
+import { restoredFileCid } from './localContent.js'
 import { setOfflineItem } from './offline.js'
-import { fetchVaultFile, omittedFiles, onDemandParts, vaultDestination } from './onDemand.js'
+import { fetchVaultFile, omittedFiles, onDemandParts, pendingSaves, subscribePendingSaves, vaultDestination } from './onDemand.js'
 import { parts } from './parts.js'
 import { filePlacement } from './placement.js'
 
@@ -85,7 +87,7 @@ function device(snapshot: StorageSnapshot, keys: Record<string, string>) {
   const vault = createVault({ adapter: createVaultAdapter(onDemandParts(parts)), storage: localStorage, transport: () => transport })
   cleanup.push(() => vault.dispose())
   const file = (id: string) => workspace.ref.current.files.find(f => f.id === id)!
-  return { ...setters, workspace, cache, reader, vault, file }
+  return { ...setters, workspace, cache, reader, vault, file, transport }
 }
 async function storedByFirstDevice(snapshot = full) {
   const first = device(snapshot, { dir: 'key' })
@@ -118,6 +120,69 @@ it('lists every file on a new device without downloading contents, then opens th
   await second.vault.saveNow()
   expect(second.vault.getView().status).toBe('saved')
   expect(partPuts()).toBe(uploads)
+})
+
+it('retries an opened file after freeing space without restarting or uploading it again', async () => {
+  await storedByFirstDevice()
+  const uploads = partPuts()
+  const second = device(empty, {})
+  await second.vault.restoreNow()
+  const file = second.file('one')
+  const placement = () => filePlacement(file, { active: true, omitted: new Set(), pending: pendingSaves(),
+    local: second.reader.canResolveFileContent(file), shared: false })
+  const changes = vi.fn(placement)
+  cleanup.push(subscribePendingSaves(changes))
+  await second.reader.ensureFileContent(file)
+  expect(placement()).toBe('unsaved')
+
+  mist.save.mockRejectedValueOnce(new DOMException('dummy', 'QuotaExceededError'))
+  setOfflineItem(file.id, true)
+  await second.vault.restoreNow()
+  expect(second.vault.getView().parts.pending).toBe(1)
+  expect(placement()).toBe('full')
+  expect(restoredFileCid(file, 'key')).toBeNull()
+  expect((await second.reader.ensureFileContent(file)).dataUrl).toBe(one.dataUrl)
+  expect(await onDemandParts(parts).read('f:' + file.checksum)).toBeNull()
+
+  setOfflineItem(file.id, false)
+  setOfflineItem(file.id, true)
+  await second.vault.restoreNow()
+  expect(mist.save).toHaveBeenCalledTimes(2)
+  expect(second.vault.getView().parts.pending).toBe(0)
+  expect(placement()).toBeUndefined()
+  expect(restoredFileCid(file, 'key')).toBe('local-copy')
+  expect(changes.mock.results.map(result => result.value)).toEqual(['unsaved', 'full', undefined])
+  await second.vault.restoreNow()
+  expect(mist.save).toHaveBeenCalledTimes(2)
+  expect(partPuts()).toBe(uploads)
+})
+
+it('retries a failed install on the next restore even without an offline selection', async () => {
+  await storedByFirstDevice()
+  const second = device(empty, {})
+  await second.vault.restoreNow()
+  const file = second.file('one')
+  await second.reader.ensureFileContent(file)
+  mist.save.mockRejectedValueOnce(new Error('dummy write error'))
+  await second.vault.restoreNow()
+  expect(pendingSaves().get('f:' + file.checksum)).toBe('unsaved')
+  await second.vault.restoreNow()
+  expect(restoredFileCid(file, 'key')).toBe('local-copy')
+  expect(pendingSaves().size).toBe(0)
+})
+
+it('reports an OPFS quota error during download and allows reopening', async () => {
+  await storedByFirstDevice()
+  const second = device(empty, {})
+  await second.vault.restoreNow()
+  const get = vi.spyOn(second.transport, 'storageGet').mockRejectedValue('storage_get failed: QuotaExceededError')
+  const file = second.file('one')
+  const failure = await second.reader.ensureFileContent(file).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(StorageFullError)
+  expect(fileContentFailureMessage(makeFileLoadFailure(failure)).body).toBe(vaultText().storageFull)
+  expect(pendingSaves().size).toBe(0)
+  get.mockRestore()
+  expect((await second.reader.ensureFileContent(file)).dataUrl).toBe(one.dataUrl)
 })
 
 it('does not offer an opened file back to the vault before it is stored', async () => {

@@ -1,7 +1,7 @@
 import { DEFAULT_MAX_PART_BYTES, deriveAutoRoom, derivePartKeys, EscrowClient, loadAppState, loadSettings, PART_SCHEMA, type EscrowTransport, type VaultParts } from '@tik-choco/mistvault'
 import { sha256Hex } from '../crypto/crypto.js'
 import type { FileRecord } from '../storage/domain.js'
-import { RemoteContentError } from '../util/errors.js'
+import { isStorageFull, RemoteContentError, StorageFullError } from '../util/errors.js'
 import { currentVaultHost, withVaultHost } from './host.js'
 import { vaultText } from './i18n.js'
 import { isKeptOffline } from './offline.js'
@@ -21,7 +21,8 @@ export function vaultDestination(): { code: string; room?: string } | undefined 
 // Bytes opened from the vault are only in memory until the vault session installs them. The session
 // has to do that itself: it then records the stored generation. Offering the bytes to it as a local
 // copy instead would upload every opened file again.
-type Claim = { code: string; phase: 'loading' | 'install' | 'held' }
+export type PendingSave = 'unsaved' | 'full'
+type Claim = { code: string; phase: 'loading' | PendingSave }
 const claims = new Map<string, Claim>()
 function claimOf(id: string): Claim | undefined {
   const claim = claims.get(id)
@@ -29,6 +30,25 @@ function claimOf(id: string): Claim | undefined {
   // Another vault needs a full upload from this device.
   claims.delete(id)
   return undefined
+}
+
+const listeners = new Set<() => void>()
+export function subscribePendingSaves(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function pendingSaves(): Map<string, PendingSave> {
+  const pending = new Map<string, PendingSave>()
+  const { code } = loadSettings()
+  for (const [id, claim] of claims) {
+    if (claim.code === code && claim.phase !== 'loading') pending.set(id, claim.phase)
+  }
+  return pending
+}
+
+function notifyPendingSaves() {
+  for (const listener of listeners) listener()
 }
 
 // The session lists every part it did not upload as omitted, including contents this device simply
@@ -60,7 +80,9 @@ export function onDemandParts(parts: VaultParts<VaultState>): VaultParts<VaultSt
     // and reports it as pending when this device has no copy.
     async has(id) {
       const claim = claimOf(id)
-      if (claim) return claim.phase !== 'install'
+      // The preview cache can satisfy parts.has even after a failed install.
+      // Keep requesting installation on subsequent restores until write succeeds.
+      if (claim) return claim.phase === 'loading'
       return await parts.has(id) || !await keptOffline(id)
     },
     async read(id) {
@@ -73,10 +95,13 @@ export function onDemandParts(parts: VaultParts<VaultState>): VaultParts<VaultSt
       const claim = claimOf(id)
       try {
         await parts.write(id, bytes)
-        claims.delete(id)
+        if (claims.delete(id)) notifyPendingSaves()
       } catch (error) {
         // For example a full disk. The opened file stays readable for this visit.
-        if (claim) claim.phase = 'held'
+        if (claim) {
+          claim.phase = isStorageFull(error) ? 'full' : 'unsaved'
+          notifyPendingSaves()
+        }
         throw error
       }
     },
@@ -115,10 +140,12 @@ export async function fetchVaultFile(
     if (!latest) throw new RemoteContentError(text.notStored)
     const bytes = latest.plaintext
     if (latest.head.schema !== PART_SCHEMA || bytes.length !== file.size || await sha256Hex(bytes) !== file.checksum) throw new RemoteContentError(text.invalidPart)
-    claim.phase = 'install'
+    claim.phase = 'unsaved'
+    notifyPendingSaves()
     return bytes
   } catch (error) {
     if (claims.get(id) === claim) claims.delete(id)
+    if (isStorageFull(error)) throw new StorageFullError(text.storageFull, { cause: error })
     // Joining and transfers fail with library-specific errors. None of them means the file is gone.
     throw error instanceof RemoteContentError ? error : new RemoteContentError(text.unreachable, { cause: error })
   } finally { client.dispose() }

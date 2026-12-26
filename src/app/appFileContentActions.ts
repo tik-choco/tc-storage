@@ -3,7 +3,7 @@ import type { FileContentActions, FileContentFailure, FileContentFailureKind, Fi
 import { descendantFolderIds } from './appHelpers.js'
 import { stampFilePatch } from '../storage/crdt.js'
 import { activeFiles, activeFolders, canApplyFileCid, fileContentIdentity, sameFileContent, stripFileContent, type FileRecord, type FolderBundle, type FolderRecord, type StorageSnapshot } from '../storage/domain.js'
-import { describeError } from '../util/errors.js'
+import { describeError, StorageFullError } from '../util/errors.js'
 import { fetchErrorNotice } from '../util/fetchErrors.js'
 import { downloadFile, saveBlob, type DeviceSaveBatch, type SaveResult } from '../storage/fileIO.js'
 import { compareZipFiles, makeFolderZipLayout, safeDownloadName, zipFilePath } from '../folder/folderZip.js'
@@ -257,7 +257,7 @@ export function createFileContentActions(options: FileContentOptions): FileConte
       const shared = escrowContent ? normal.catch(() => loadEscrowContent!(file)) : normal
       const hasOtherSource = candidates.length > 0 || Boolean(folderBundleCandidate) || escrowContent
       const promise = vaultContent
-        ? shared.catch((error) => loadVaultContent!(file).catch((vaultError) => { throw hasOtherSource ? error : vaultError }))
+        ? shared.catch((error) => loadVaultContent!(file).catch((vaultError) => { throw hasOtherSource && !(vaultError instanceof StorageFullError) ? error : vaultError }))
         : shared
       fileContentLoadsRef.current[loadKey] = promise
       try {
