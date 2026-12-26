@@ -9,7 +9,16 @@ Each wait takes about three round trips, so speed depends on latency rather than
 At a 200 ms round trip it gives 0.2 MiB/s, which matches the report. A plain `RTCDataChannel`
 using the same send-and-wait pattern, without this app or mistlib, gives the same 0.17-0.20 MiB/s.
 
-The reporter's actual round trip time has not been measured. Packet loss also slows transfers.
+## Limits of the 5 GHz comparison
+
+Both Chromium instances ran on one machine in an isolated container. We applied delay and
+packet loss to the loopback interface with `netem`. Traffic stayed on that machine, so the
+test could not measure a 5 GHz Wi-Fi link between two devices. The 200 ms round trip was
+a test setting. Matching the reported speed does not establish what caused it on that network.
+
+The planned follow-up is to transfer the same file before and after the change on the
+reporter's devices and 5 GHz network. The actual round trip time, packet loss, WebRTC
+connection path and whether the updated sender reaches 2,000 KB/s remain unverified.
 
 ## Changes
 
