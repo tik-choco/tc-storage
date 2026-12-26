@@ -23,6 +23,10 @@ export type TrashItem = {
   size: number
 }
 
+export function isPurgedFile(file: FileRecord): boolean {
+  return Boolean(file.deletedAt && file.name === purgedName && file.size === 0 && file.checksum === emptyChecksum)
+}
+
 export function isInTrash(row: Row, now = Date.now()): boolean {
   if (!row.deletedAt || row.name === purgedName) return false
   return now - Date.parse(row.deletedAt) < trashRetentionDays * dayMs

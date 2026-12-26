@@ -48,7 +48,7 @@ import { useVaultLinkSettings } from '../vault/link.js'
 import { canLoadVaultFile, loadVaultFile, vault } from '../vault/index.js'
 import { isKeptOffline, setOfflineItem } from '../vault/offline.js'
 import { filePlacement, useOfflineItemsVersion, useVaultFiles, type FilePlacement } from '../vault/placement.js'
-import { createTrashActions } from './appTrashActions.js'
+import { createTrashActions, withPurgeCleanup } from './appTrashActions.js'
 import { listTrash } from '../storage/trash.js'
 import { loadMistModule } from '../storage/mistStorage.js'
 import { useHandoffIdentity, useQuickHandoff } from './useQuickHandoff.js'
@@ -128,7 +128,12 @@ export function useAppController() {
     helloResponseAtRef, importKeysRef, networkRef, pendingSharesRef, settingsRef, snapshotRef,
     syncInFlightRef, syncSignaturesRef, syncTimersRef,
   } = useAppControllerRefs({ fileContentCache, fileShareKeys, folderAccessModes, folderKeys, importKeys, network, pendingShares, settings, snapshot })
-  const { setSnapshot, setFolderKeys } = useWorkspaceSetters(snapshotRef, writeSnapshot, folderKeysRef, writeFolderKeys)
+  const { setSnapshot: updateSnapshot, setFolderKeys } = useWorkspaceSetters(snapshotRef, writeSnapshot, folderKeysRef, writeFolderKeys)
+
+  const setSnapshot = useMemo(() => withPurgeCleanup(
+    { snapshotRef, setSnapshot: updateSnapshot, folderKeysRef }, fileContentCacheRef, setFileContentCache,
+    async cid => (await loadMistModule()).storage_unpin(cid),
+  ), [snapshotRef, updateSnapshot, folderKeysRef, fileContentCacheRef, setFileContentCache])
 
   const peerActions = createPeerActions({ setFolderPeers, settingsRef })
   const fileContent = createFileContentActions({ ...transfer, onDeviceSaveReady: deviceSaves.enqueue, hasEscrowContent: (file) => escrowCallbacksRef.current.hasContent(file), loadEscrowContent: (file) => escrowCallbacksRef.current.loadContent(file), hasVaultContent: canLoadVaultFile, loadVaultContent: loadVaultFile, fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderKeysRef, networkRef, setFileContentCache, setNotice, setSnapshot, settingsRef, snapshotRef })
@@ -171,7 +176,7 @@ export function useAppController() {
   const fileHandoffActions = createFileHandoffActions({ ensureFileContent: fileContent.ensureFileContent, setNotice, settingsRef })
   const fileEditActions = createFileEditActions({ announceFolderChange: folderSync.announceFolderChange, folderKeysRef, scheduleFolderSync: folderSync.scheduleFolderSync, setFileContentCache, setFolderKeys, setNotice, setSnapshot, settingsRef, snapshotRef })
   const fileActions = createFileActions({ announceFolderChange: folderSync.announceFolderChange, currentFolderId, deleteFolder: folderActions.deleteFolder, deleteRequest, ensureFileContent: fileContent.ensureFileContent, fileShareKeys, folderKeysRef, folders, networkRef, scheduleFolderSync: folderSync.scheduleFolderSync, setBusy, setCurrentFolderId, setDeleteRequest, setDetailFileId, setFileContentCache, setFileShareKeys, setFolderKeys, setFolderPanelOpen, setNotice, setProfileOpen, setSelectedItems, setSettingsOpen, setSnapshot, settings, shareProfile, snapshot, snapshotRef })
-  const trashActions = createTrashActions({ announceFolderChange: folderSync.announceFolderChange, folderKeysRef, nodeId: settings.nodeId, scheduleFolderSync: folderSync.scheduleFolderSync, setFileContentCache, setNotice, setSnapshot, snapshotRef, unpinContent: async (cid) => (await loadMistModule()).storage_unpin(cid) })
+  const trashActions = createTrashActions({ announceFolderChange: folderSync.announceFolderChange, folderKeysRef, nodeId: settings.nodeId, scheduleFolderSync: folderSync.scheduleFolderSync, setNotice, setSnapshot, snapshotRef })
   const [trashOpen, setTrashOpen] = useState(false)
   const trashItems = useMemo(() => trashOpen ? listTrash(snapshot) : [], [snapshot, trashOpen])
 
