@@ -3,7 +3,7 @@ import type { FileContentFailure } from './appControllerTypes.js'
 import { failedThumbnailRetryPeerKey, shouldPreloadProfileAvatar, shouldRetryFileContentFailureAfterPeerConnection } from './appEffectUtils.js'
 import type { BrowserSortMode, BrowserViewMode, FolderAccessMode, Notice, PendingShare } from './appTypes.js'
 import { activeAncestorFolderId, canPreloadPreviewContent, isSeededLegacySnapshot, syncLog } from './appUtils.js'
-import { publicDidIdentity } from '../crypto/didIdentity.js'
+import { didIdentityMirrorKey, isEd25519DidKey, loadStoredDidIdentity, publicDidIdentity } from '../crypto/didIdentity.js'
 import { reconcileSharedDidIdentity, resolveDidIdentity } from '../crypto/sharedDidIdentity.js'
 import { createSharedIdentityStore } from '../storage/mistStorage.js'
 import type { FileRecord, FolderRecord, StorageSnapshot } from '../storage/domain.js'
@@ -152,13 +152,21 @@ export function useAppEffects(options: AppEffectsOptions): void {
           }
           : current
       ))
-      void reconcileSharedDidIdentity({
-        localIdentity: identity,
-        store,
-        storage: localStorage,
-      })
+      void reconcileSharedDidIdentity(store)
     }).catch((error) => setNotice({ tone: 'error', text: describeError(error, 'Ed25519 DIDの準備に失敗しました') }))
     return () => { cancelled = true }
+  }, [])
+  useEffect(() => {
+    // This page keeps signing for the DID it joined its rooms with, which no longer has a key here.
+    const handleReplacedDid = (event: StorageEvent) => {
+      if (event.key !== didIdentityMirrorKey) return
+      const did = loadStoredDidIdentity()?.did
+      if (did && did !== settingsRef.current.nodeId && isEd25519DidKey(settingsRef.current.nodeId)) {
+        setNotice({ tone: 'error', text: 'このブラウザのDIDが変わりました。ページを再読み込みしてください' })
+      }
+    }
+    window.addEventListener('storage', handleReplacedDid)
+    return () => window.removeEventListener('storage', handleReplacedDid)
   }, [])
   useEffect(() => {
     if (persistSnapshot(snapshotRef.current)) return

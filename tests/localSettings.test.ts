@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { loadSettings } from '../src/storage/localSettings.js'
+import { createDidIdentity, publicDidIdentity } from '../src/crypto/didIdentity.js'
+import { loadSettings, saveSettings } from '../src/storage/localSettings.js'
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>()
@@ -66,4 +67,18 @@ test('stored settings keep an explicit room and auto-connect preference', () => 
 
   assert.equal(settings.roomId, 'tc-storage-main')
   assert.equal(settings.autoConnect, true)
+})
+
+test('a DID that another app replaced is used instead of the one in the saved settings', async () => {
+  const old = await createDidIdentity()
+  const replacement = await createDidIdentity()
+  localStorage.setItem('tc-storage-did-identity-v1', JSON.stringify(replacement))
+  saveSettings({ ...loadSettings(), nodeId: old.did, identity: publicDidIdentity(old), autoConnect: true, profileName: 'A' })
+
+  const settings = loadSettings()
+
+  assert.equal(settings.nodeId, replacement.did)
+  assert.deepEqual(settings.identity, publicDidIdentity(replacement))
+  assert.equal(settings.autoConnect, true)
+  assert.equal(settings.profileName, 'A')
 })

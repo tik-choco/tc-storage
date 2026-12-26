@@ -19,7 +19,8 @@ export function loadSettings(): AppSettings {
   const fallback = createDefaultSettings()
   try {
     const parsed = JSON.parse(localStorage.getItem(settingsKey) ?? '{}') as Partial<AppSettings>
-    const identity = parsePublicDidIdentity(parsed.identity) ?? fallback.identity
+    // The mirror comes first: another app on this origin may have replaced the DID since these settings were saved.
+    const identity = fallback.identity ?? parsePublicDidIdentity(parsed.identity)
     return {
       roomId: parsed.roomId?.trim() || fallback.roomId,
       nodeId: identity?.did || parsed.nodeId?.trim() || fallback.nodeId,

@@ -21,7 +21,7 @@
  * key-value store, and its blocks are deleted. If the key-value store already
  * has a valid record, that one wins.
  */
-import { ensureDidIdentity, loadStoredDidIdentity, parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
+import { didIdentityMirrorKey, ensureDidIdentity, loadStoredDidIdentity, parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
 
 /** Nothing here may involve peers. Reads must throw on failure; undefined means "does not exist". */
 export type SharedIdentityStore = {
@@ -32,6 +32,7 @@ export type SharedIdentityStore = {
 }
 
 type JsonStorage = Pick<Storage, 'getItem' | 'setItem'>
+type Locks = Pick<LockManager, 'request'>
 
 /** Shared (non app-namespaced) localStorage key: sharedDidIdentityKvPointer, or the CID that earlier versions stored. */
 export const sharedDidIdentityCidKey = 'tc-shared-did-identity-cid-v1'
@@ -39,9 +40,8 @@ export const sharedDidIdentityCidKey = 'tc-shared-did-identity-cid-v1'
 export const sharedDidIdentityKvKey = 'tc-shared-did-identity-v1'
 export const sharedDidIdentityKvPointer = `kv:${sharedDidIdentityKvKey}`
 
-// tc-storage's local mirror key, duplicated here (rather than imported) to keep this
-// module decoupled from didIdentity.ts's private constants; kept in sync manually.
-const localMirrorKeyForWriteback = 'tc-storage-did-identity-v1'
+/** How long to wait for another tab or app that is moving the record. */
+const lockTimeoutMs = 30_000
 
 const jsonEncoder = new TextEncoder()
 const jsonDecoder = new TextDecoder()
@@ -52,43 +52,59 @@ const jsonDecoder = new TextDecoder()
  * Throws when a shared record is known to exist but cannot be read: minting
  * another DID then would split this app from the others for good.
  */
-export async function resolveDidIdentity(store: SharedIdentityStore, storage: JsonStorage = localStorage): Promise<DidIdentity> {
-  if (!loadStoredDidIdentity(storage)) {
-    try {
-      const shared = await readSharedIdentity(store, storage)
-      // Another tab may have stored a mirror in the meantime; ensureDidIdentity below returns it.
-      if (shared && !loadStoredDidIdentity(storage)) storage.setItem(localMirrorKeyForWriteback, JSON.stringify(shared))
-    } catch (error) {
-      if (storage.getItem(sharedDidIdentityCidKey)?.trim()) throw error
-      console.warn('tc-storage: shared DID identity is unavailable', error)
+export async function resolveDidIdentity(store: SharedIdentityStore, storage: JsonStorage = localStorage, locks = browserLocks()): Promise<DidIdentity> {
+  return loadStoredDidIdentity(storage) ?? withRecordLock(locks, async () => {
+    if (!loadStoredDidIdentity(storage)) {
+      try {
+        const shared = await readSharedIdentity(store, storage)
+        // Another tab may have stored a mirror in the meantime; ensureDidIdentity below returns it.
+        if (shared && !loadStoredDidIdentity(storage)) storage.setItem(didIdentityMirrorKey, JSON.stringify(shared))
+      } catch (error) {
+        if (storage.getItem(sharedDidIdentityCidKey)?.trim()) throw error
+        console.warn('tc-storage: shared DID identity is unavailable', error)
+      }
     }
-  }
-  return ensureDidIdentity(storage)
+    return ensureDidIdentity(storage)
+  })
 }
 
 /** Moves an old record and publishes the local identity if there is none. Never throws; safe to fire and forget. */
-export async function reconcileSharedDidIdentity(options: {
-  localIdentity: DidIdentity
-  store: SharedIdentityStore
-  storage: JsonStorage
-}): Promise<void> {
-  const { localIdentity, store, storage } = options
+export async function reconcileSharedDidIdentity(store: SharedIdentityStore, storage: JsonStorage = localStorage, locks = browserLocks()): Promise<void> {
   try {
-    const shared = await readSharedIdentity(store, storage)
-    if (!shared) {
-      await writeSharedIdentity(store, localIdentity)
-      storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
-    } else if (shared.did !== localIdentity.did) {
-      console.warn('tc-storage: the shared DID identity differs from the local one; both are kept')
-    }
+    await withRecordLock(locks, async () => {
+      const shared = await readSharedIdentity(store, storage)
+      // Read only now: another app may have replaced the DID, and the old one must not be published again.
+      const local = loadStoredDidIdentity(storage)
+      if (!local) return
+      if (!shared) {
+        await writeSharedIdentity(store, local)
+        storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
+      } else if (shared.did !== local.did) {
+        console.warn('tc-storage: the shared DID identity differs from the local one; both are kept')
+      }
+    })
   } catch (error) {
     console.warn('tc-storage: shared DID identity reconciliation failed', error)
   }
 }
 
+function browserLocks(): Locks | undefined {
+  return globalThis.navigator?.locks
+}
+
+/** One tab or app at a time. Same lock names as tc-lingo (first) and tc-music (second), taken in tc-books' order. */
+async function withRecordLock<T>(locks: Locks | undefined, run: () => Promise<T>): Promise<T> {
+  if (!locks) return run()
+  const options = { signal: AbortSignal.timeout(lockTimeoutMs) }
+  return await locks.request(sharedDidIdentityKvKey, options, () => locks.request(sharedDidIdentityCidKey, options, run)) as T
+}
+
 async function readSharedIdentity(store: SharedIdentityStore, storage: JsonStorage): Promise<DidIdentity | undefined> {
   const pointer = storage.getItem(sharedDidIdentityCidKey)?.trim()
-  const saved = parseRecord(await store.readRecord())
+  const record = await store.readRecord()
+  const saved = parseRecord(record)
+  // There is something, perhaps the only copy of a key: neither replace it nor treat it as missing.
+  if (record && !saved) throw new Error('Shared DID identity record is not readable')
   if (pointer === sharedDidIdentityKvPointer) return saved
   const legacy = pointer ? parseRecord(await store.readLegacyFile(pointer)) : undefined
   const identity = saved ?? legacy

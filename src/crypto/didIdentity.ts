@@ -14,14 +14,17 @@ export type DidIdentity = PublicDidIdentity & {
 
 type JsonStorage = Pick<Storage, 'getItem' | 'setItem'>
 
-const identityKey = 'tc-storage-did-identity-v1'
+/** tc-storage's copy of the DID it uses. An app that replaces the DID for the whole origin rewrites it. */
+export const didIdentityMirrorKey = 'tc-storage-did-identity-v1'
 const ed25519Algorithm = { name: 'Ed25519' }
 const ed25519PublicKeyMulticodec = new Uint8Array([0xed, 0x01])
 const base58Alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 const encoder = new TextEncoder()
+/** For records without a creation date. The value is saved again when a record is moved or adopted, so it must never make an old key look new. */
+const unknownCreatedAt = new Date(0).toISOString()
 
 export function loadStoredDidIdentity(storage: JsonStorage = localStorage): DidIdentity | undefined {
-  return parseStoredDidIdentity(storage.getItem(identityKey))
+  return parseStoredDidIdentity(storage.getItem(didIdentityMirrorKey))
 }
 
 export function parseStoredDidIdentity(raw: string | null | undefined): DidIdentity | undefined {
@@ -41,7 +44,7 @@ export function parseStoredDidIdentity(raw: string | null | undefined): DidIdent
         keyType: parsed.keyType,
         publicKeyMultibase: parsed.publicKeyMultibase,
         privateKeyPkcs8: parsed.privateKeyPkcs8,
-        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : new Date().toISOString(),
+        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : unknownCreatedAt,
       }
     }
   } catch {
@@ -54,7 +57,7 @@ export async function ensureDidIdentity(storage: JsonStorage = localStorage): Pr
   const stored = loadStoredDidIdentity(storage)
   if (stored) return stored
   const identity = await createDidIdentity()
-  storage.setItem(identityKey, JSON.stringify(identity))
+  storage.setItem(didIdentityMirrorKey, JSON.stringify(identity))
   return identity
 }
 

@@ -83,10 +83,23 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
     setItem: (key: string, value: string) => { local.set(key, value) },
   }
   const store = createSharedIdentityStore(async () => guarded)
+  // Web Locks: one holder per name, in the order of the requests.
+  const held = new Map<string, Promise<unknown>>()
+  const locks = {
+    request: (name: string, ...args: unknown[]) => {
+      const run = args.at(-1) as () => Promise<unknown>
+      const result = (held.get(name) ?? Promise.resolve()).then(run)
+      held.set(name, result.catch(() => undefined))
+      return result
+    },
+  } as unknown as Pick<LockManager, 'request'>
   return {
     files,
     failures,
     kv,
+    locks,
+    store,
+    storage,
     pointer: () => local.get(sharedDidIdentityCidKey),
     mirrorDid: () => (JSON.parse(local.get(mirrorKey) ?? 'null') as DidIdentity | null)?.did,
     kvDid: () => {
@@ -95,8 +108,8 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
     },
     /** What the app does on startup. */
     start: async () => {
-      const identity = await resolveDidIdentity(store, storage)
-      await reconcileSharedDidIdentity({ localIdentity: identity, store, storage })
+      const identity = await resolveDidIdentity(store, storage, locks)
+      await reconcileSharedDidIdentity(store, storage, locks)
       assert.deepEqual(peerCalls, [])
       return identity
     },
@@ -216,4 +229,51 @@ test('shared DID: an interrupted move keeps the DID and is finished on the next 
     assert.equal(origin.files.size, 0, failure)
     assert.equal(origin.pointer(), sharedDidIdentityKvPointer, failure)
   }
+})
+
+test('shared DID: a record without a creation date never becomes a new one when it is moved or adopted', async () => {
+  const { createdAt: _createdAt, ...undated } = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: rootCid, blocks: undated as DidIdentity })
+  await origin.start()
+  const saved = JSON.parse(decoder.decode(origin.kv.get(sharedDidIdentityKvKey))) as DidIdentity
+  assert.equal(saved.privateKeyPkcs8, undated.privateKeyPkcs8)
+  assert.equal(saved.createdAt, '1970-01-01T00:00:00.000Z')
+  assert.equal((JSON.parse(origin.storage.getItem(mirrorKey) ?? '') as DidIdentity).createdAt, saved.createdAt)
+})
+
+test('shared DID: a record that cannot be parsed is not replaced', async () => {
+  const local = await createDidIdentity()
+  for (const options of [{ mirror: local }, { pointer: sharedDidIdentityKvPointer, mirror: local }, { pointer: rootCid, mirror: local, blocks: local }]) {
+    const origin = fakeOrigin(options)
+    const broken = encoder.encode('{"v":2}')
+    origin.kv.set(sharedDidIdentityKvKey, broken)
+    assert.deepEqual(await origin.start(), local)
+    assert.equal(origin.kv.get(sharedDidIdentityKvKey), broken)
+    assert.equal(origin.pointer(), options.pointer)
+  }
+  const fresh = fakeOrigin({ pointer: sharedDidIdentityKvPointer })
+  fresh.kv.set(sharedDidIdentityKvKey, encoder.encode('{"v":2}'))
+  await assert.rejects(fresh.start(), /not readable/)
+  assert.equal(fresh.mirrorDid(), undefined)
+})
+
+test('shared DID: two tabs of a new install end up with the same DID', async () => {
+  const origin = fakeOrigin()
+  const [first, second] = await Promise.all([origin.start(), origin.start()])
+  assert.equal(first.did, second.did)
+  assert.equal(origin.kvDid(), first.did)
+})
+
+test('shared DID: a replaced DID is used on the next start and the old one is not published again', async () => {
+  const old = await createDidIdentity()
+  const replacement = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: sharedDidIdentityKvPointer, mirror: old })
+  // Another app replaces the DID while this one is still waiting for the record.
+  const waiting = origin.locks.request(sharedDidIdentityKvKey, async () => undefined)
+  const reconciled = reconcileSharedDidIdentity(origin.store, origin.storage, origin.locks)
+  origin.storage.setItem(mirrorKey, JSON.stringify(replacement))
+  await waiting
+  await reconciled
+  assert.equal(origin.kvDid(), replacement.did)
+  assert.deepEqual(await origin.start(), replacement)
 })
