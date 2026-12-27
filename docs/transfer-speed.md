@@ -23,7 +23,7 @@ connection path and whether the updated sender reaches 2,000 KB/s remain unverif
 ## Changes
 
 - At the time of the browser measurements, two protocol 2 peers used a 960 KiB window, acknowledged every 16 chunks.
-- A current sender now keeps 24 chunks (360 KiB) in flight to a protocol 1 receiver. The receiver
+- In the browser measurements the sender kept 24 chunks (360 KiB) in flight to a protocol 1 receiver. The receiver
   still acknowledges every 8 chunks. Released receivers fail when 32 frames are queued, so the
   window must stay below that.
 - A protocol 1 sender remains slow until it is updated. The receiver cannot change this.
@@ -114,3 +114,42 @@ by more, as each ACK now releases a smaller burst. At 1 MiB/s the link stays bus
 
 These are sample wall-clock measurements. The model omits browser scheduling, SCTP congestion
 control and disk I/O. It cannot predict the gain on a particular Wi-Fi connection.
+
+
+## Protocol 1 follow-up (in-process simulation only)
+
+Run `HANDOFF_LEGACY=1 npx vitest run --dir scripts scripts/handoff-flow.test.ts`.
+The experiment uses the same 4 MiB + 73 byte input, 4 MiB/s FIFO and 200 ms RTT as above.
+It emulates released peers using the protocol 1 path in the current code. A legacy receiver
+ignores the link capabilities and returns an empty ACCEPT. A legacy sender omits both fields
+and uses an 8-chunk window. The test checks every ACK position and every output byte.
+The earlier 0.9 MiB/s result used Chromium and netem, so the baseline here is a fresh run
+with the 24-chunk window in this model.
+
+Receive speed runs from the first data send through the receiver's sink finish, including
+checksum verification and the file and transfer completion messages. This adds about 300 ms
+after the last data ACK at this RTT. Write time sums sink calls and overlaps sender waits.
+The slow sink requests a 6 ms delay on every write. Queue size is per direction.
+
+| Direction | Queue (KiB) | Sink | Window | Receive MiB/s | Receive ms | ACK wait ms | Send wait ms | Write ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| New → old | 1024 | memory | 24 | 1.294 | 3090 | 2518 | 0 | 2 |
+| New → old | 1024 | memory | 31 | 1.427 | 2803 | 2229 | 0 | 0 |
+| New → old | 120 | memory | 24 | 1.293 | 3093 | 2469 | 51 | 2 |
+| New → old | 120 | memory | 31 | 1.426 | 2805 | 2154 | 75 | 0 |
+| New → old | 1024 | slow | 24 | 1.176 | 3402 | 2817 | 0 | 1677 |
+| New → old | 1024 | slow | 31 | 1.378 | 2904 | 2314 | 0 | 1675 |
+| Old → new | 1024 | memory | 8 | 0.477 | 8381 | 7806 | 0 | 2 |
+| New → new (before) | 1024 | memory | 64 | 2.653 | 1508 | 935 | 0 | 0 |
+| New → new (after) | 1024 | memory | 64 | 2.649 | 1510 | 933 | 0 | 0 |
+
+With 24 chunks, the entire fourth ACK group waits for the first ACK. With 31, seven
+of its eight chunks can already be in transit. This saves about 26 ms of serialization
+per such stall at 4 MiB/s. Peak unacknowledged data rises from 360 to 465 KiB, still
+below the 32-frame limit even if the receiver stalls. The ACK interval stays at eight.
+The smaller queue adds 24 ms of send wait while saving 315 ms of ACK wait. Slow writes
+delay ACKs, but the larger window keeps the sink busy for more of the transfer.
+
+Both new-to-new runs reached 3.32 MiB/s through the last ACK. The test allows 10% timing
+variation for the receive speed comparison. These simulation samples exclude browser and
+Wi-Fi effects and do not count toward measured performance targets.

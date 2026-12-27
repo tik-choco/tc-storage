@@ -193,10 +193,20 @@ describe('ephemeral direct transfer', () => {
     })
     await vi.waitFor(() => expect(p.r?.phase).toBe('confirm'))
     const out = makeSink()
-    // A slow disk lets the sender fill its whole window.
-    out.write.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 1)))
+    // Stall the first write so the window fills even on a slow test runner.
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    out.write.mockImplementationOnce(async (file, bytes) => {
+      await blocked
+      out.chunks[file].push(bytes)
+    })
     await p.receiver.accept(async () => out.sink)
+    try {
+      await vi.waitFor(() => expect(sent).toBe(LEGACY_WINDOW_CHUNKS))
+      expect(acks).toHaveLength(0)
+    } finally { release() }
     await expect(p.sender.finished).resolves.toMatchObject({ phase: 'done' })
+    expect(out.chunks[0]).toHaveLength(chunks)
     expect(Math.max(...unacknowledged)).toBe(LEGACY_WINDOW_CHUNKS)
     expect(LEGACY_WINDOW_CHUNKS).toBeLessThan(32) // Queue limit of released protocol 1 receivers.
     expect(acks).toEqual([...Array.from({ length: Math.floor(chunks / WINDOW_CHUNKS) }, (_, i) => (i + 1) * WINDOW_CHUNKS), chunks])
