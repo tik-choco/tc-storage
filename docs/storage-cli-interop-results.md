@@ -2,6 +2,21 @@
 
 Results of the tests described in [folder-access-key-exchange.md](folder-access-key-exchange.md#tests). They apply to the commits named in each section only; after a change to the web app's encryption, signing or key handover, or to `tools/storage-cli`, run them again.
 
+## Results in CI
+
+[`ci.yml`](../.github/workflows/ci.yml) runs on every push to `develop`: `npm ci`, the build, `npm run test`, `go vet`, `go test` and `scripts/folder-access-interop.mjs`. It publishes nothing. Runs, with their logs: [CI on `develop`](https://github.com/tik-choco/tc-storage/actions/workflows/ci.yml?query=branch%3Adevelop).
+
+The summary of a successful run names the commit and these four combinations, the same as in the tables below; `p256` is the old version:
+
+```text
+CLI current, web app current: passed
+CLI current, web app p256: passed
+CLI p256, web app current: passed
+CLI p256, web app p256: passed
+```
+
+The tests that need tc-vrm-viewer are not part of this workflow. The sections below are results from local runs.
+
 ## 2026-12-29: key handover, with tc-vrm-viewer
 
 - tc-storage: `1057d9cabaf6c98e599655ebb89f3157afe97d0e` (`develop`; only documentation changed afterwards)

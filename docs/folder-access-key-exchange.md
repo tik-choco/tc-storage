@@ -82,4 +82,4 @@ The web app stores one `localStorage` entry per node, `tc-storage-hybrid-access-
 - `node scripts/folder-access-interop.mjs <tc-storage checkout>` in tc-vrm-viewer connects its import panel to this app, in the new and the old version, with changed grants, held-back requests and downgrades.
 - `tests/cliVectors.test.ts` and `internal/protocol/web_vectors_test.go` in the CLI check the same signed messages and encrypted payloads.
 
-The last recorded results are in [storage-cli-interop-results.md](storage-cli-interop-results.md), including those with tc-vrm-viewer.
+The last recorded results are in [storage-cli-interop-results.md](storage-cli-interop-results.md), including those with tc-vrm-viewer. Except for those, the tests above also run in CI on every push to `develop`.

@@ -33,10 +33,18 @@ try {
     child.on('error', (error) => resolve({ version, code: 1, log: String(error) }))
     child.on('close', (code) => resolve({ version, code, log }))
   })
+  const results = []
   for (const { version, code, log } of await Promise.all([run('current', current), run('p256', p256)])) {
     console.log(`--- CLI ${version}: ${code === 0 ? 'ok' : 'FAILED'}\n${log}`)
     if (code !== 0) process.exitCode = 1
+    // `go test` also succeeds when a test is skipped or not found, so look for each result.
+    for (const web of ['current', 'p256']) {
+      const passed = log.includes(`--- PASS: TestInteropFolderShareWithWebApp/web_${web} `)
+      results.push(`CLI ${version}, web app ${web}: ${passed ? 'passed' : 'FAILED'}`)
+      if (!passed) process.exitCode = 1
+    }
   }
+  console.log(results.join('\n'))
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
