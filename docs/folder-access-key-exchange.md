@@ -80,3 +80,5 @@ The web app stores one `localStorage` entry per node, `tc-storage-hybrid-access-
 - `go test ./...` in `tools/storage-cli` covers the CLI as the requester: owners with either method, changed grants, and downgrades after a restart.
 - `node scripts/folder-access-interop.mjs` connects the web app and the CLI, each in the new and the old version, and downloads a shared file. The current CLI reads content in today's HKDF encryption and in the older PBKDF2 encryption; the old CLI gets PBKDF2 only. With the current CLI the script also exchanges folder and file changes in both directions, with ideographic spaces in the names. The script needs Go and the git history, and takes about 20 seconds.
 - `tests/cliVectors.test.ts` and `internal/protocol/web_vectors_test.go` in the CLI check the same signed messages and encrypted payloads.
+
+The last recorded results are in [storage-cli-interop-results.md](storage-cli-interop-results.md).
