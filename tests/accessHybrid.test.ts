@@ -31,7 +31,8 @@ async function handover(requesterVersion: PeerVersion, approverVersion: PeerVers
 
 test('two current versions hand the key over with the hybrid method only', async () => {
   const { requester, approver } = await handover('current', 'current')
-  assert.deepEqual(requester.sentTypes(), ['folder-access-request-v2', 'folder-access-request'])
+  // Both requests are signed concurrently, so either may reach the wire first.
+  assert.deepEqual(requester.sentTypes().sort(), ['folder-access-request', 'folder-access-request-v2'])
   assert.deepEqual(approver.sentTypes(), ['folder-access-grant-v2'])
 })
 
