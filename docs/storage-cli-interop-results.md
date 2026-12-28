@@ -1,6 +1,41 @@
-# Web app and CLI interoperability: test results
+# Web app, CLI and tc-vrm-viewer interoperability: test results
 
-Results of the tests described in [folder-access-key-exchange.md](folder-access-key-exchange.md#tests). They apply to the commit below only; after a change to the web app's encryption, signing or key handover, or to `tools/storage-cli`, run them again.
+Results of the tests described in [folder-access-key-exchange.md](folder-access-key-exchange.md#tests). They apply to the commits named in each section only; after a change to the web app's encryption, signing or key handover, or to `tools/storage-cli`, run them again.
+
+## 2026-12-29: key handover, with tc-vrm-viewer
+
+- tc-storage: `1057d9cabaf6c98e599655ebb89f3157afe97d0e` (`develop`; only documentation changed afterwards)
+- tc-vrm-viewer: `435cea01095448cdf297cd8d11ce4ea03521d0e3` (`develop`)
+- Old versions: as in the section below. Node.js 22.22.1, Go 1.27.4, linux/amd64, dependencies from `npm ci`
+
+| Command | Result |
+| --- | --- |
+| `npm run build` (includes the type check) | passed |
+| `npm run test` | 396 passed, 0 failed, 0 skipped |
+| `go vet ./...` and `go test -count=1 ./...` in `tools/storage-cli` | 53 tests passed, 0 failed, 1 skipped (run by the next command) |
+| `node scripts/folder-access-interop.mjs` | all 4 combinations passed |
+| in tc-vrm-viewer: `node scripts/folder-access-interop.mjs <tc-storage checkout>` | 4 passed |
+| in tc-vrm-viewer: `node --test dist-test/tests/folderAccessHybrid.test.js` | 10 passed |
+
+The handover in each direction:
+
+| Requester | Approver | Method | Tested by |
+| --- | --- | --- | --- |
+| current web app | current web app | 2 | `tests/accessHybrid.test.ts` |
+| old web app | current web app | 1 | `tests/accessHybrid.test.ts` |
+| current web app | old web app | 1 | `tests/accessHybrid.test.ts` |
+| current tc-vrm-viewer | current web app | 2 | script in tc-vrm-viewer |
+| current tc-vrm-viewer | old web app | 1 | script in tc-vrm-viewer |
+
+An old tc-vrm-viewer was not connected.
+
+**Same format as tc-vrm-viewer.** The version, suite, labels, key lengths, transcript order and key derivation are the same code in both repositories; tc-vrm-viewer leaves out the approver's side. Its `tests/fixtures/folderAccessV2.json` is byte-identical to `folder-access-v2.json` here, and both apps open both examples in it. Both use `@noble/post-quantum` 0.8.1.
+
+**Refused in these tests:** grants with a changed ciphertext, iv, P-256 key, ML-KEM ciphertext, version, suite or type, also when signed again; method 1 requests and grants from known nodes, also after a restart; a method 1 answer while the method 2 request is held back.
+
+**First contact.** With an old version on either side, the first handover uses P-256 alone, and a requester accepts it without a warning. Protection against a downgrade by the owner's side starts after the first method 2 handover. See [Limits](folder-access-key-exchange.md#limits).
+
+Not covered: a real P2P connection and real browsers.
 
 ## 2026-12-28
 

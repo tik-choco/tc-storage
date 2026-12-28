@@ -2,7 +2,7 @@
 
 When someone opens a folder share link, their app asks the owner for the folder key. After the approval the owner's app sends the key, encrypted for that one request. This document specifies the encryption, how versions work together, and what is not protected.
 
-Implementations: the web app (`src/app/appAccessActions.ts`, `src/crypto/accessGrantHybrid.ts`) and, as the requester only, `tools/storage-cli` (`internal/app/folder_share.go`, `internal/protocol/accessgrant_hybrid.go`).
+Implementations: the web app (`src/app/appAccessActions.ts`, `src/crypto/accessGrantHybrid.ts`) and, as the requester only, `tools/storage-cli` (`internal/app/folder_share.go`, `internal/protocol/accessgrant_hybrid.go`). tc-vrm-viewer implements the requester side in its own repository (`src/storage/accessGrantHybrid.ts`), with the same wire format and test vectors.
 
 ## Methods
 
@@ -72,13 +72,14 @@ The web app stores one `localStorage` entry per node, `tc-storage-hybrid-access-
 - **Keys already handed over with method 1 stay exposed to later decryption.** The folder key does not change with the update, and there is no way to replace the key of an existing folder. A new folder gets a new key only outside of shared folders; a folder created inside a shared folder uses the key of that folder.
 - **With shared approval, one old approver is enough** for the key to be sent with method 1 as well. Old approvers also do not recognize a method 2 grant from someone else, so the answered request stays in their list.
 - **Method 2 protects the confidentiality of the key only.** Signatures, and with them the downgrade protection, still rely on Ed25519.
-- **A DID stands for all apps that use it.** tc-vrm-viewer shares its DID with the web app when both run on the same origin, and it sends only method 1 requests. After a method 2 handover from the web app, owners refuse the requests of tc-vrm-viewer with that DID. It needs method 2 before this version is released.
+- **A DID stands for all apps that use it.** tc-vrm-viewer shares its DID and its memory of known nodes with the web app when both run on the same origin. It supports method 2 since its commit `c4f3c3f`; older versions send only method 1 requests. After a method 2 handover from the web app, owners refuse the requests of such an older tc-vrm-viewer with that DID. Release tc-vrm-viewer with method 2 before, or together with, this version.
 
 ## Tests
 
 - `npm run test` covers new and old web versions in both directions, changed grants, held-back and replayed requests, and downgrades (`tests/accessHybrid.test.ts`). The old side is a copy of the last method 1 version in `tests/fixtures/access-p256`.
 - `go test ./...` in `tools/storage-cli` covers the CLI as the requester: owners with either method, changed grants, and downgrades after a restart.
 - `node scripts/folder-access-interop.mjs` connects the web app and the CLI, each in the new and the old version, and downloads a shared file. The current CLI reads content in today's HKDF encryption and in the older PBKDF2 encryption; the old CLI gets PBKDF2 only. With the current CLI the script also exchanges folder and file changes in both directions, with ideographic spaces in the names. The script needs Go and the git history, and takes about 20 seconds.
+- `node scripts/folder-access-interop.mjs <tc-storage checkout>` in tc-vrm-viewer connects its import panel to this app, in the new and the old version, with changed grants, held-back requests and downgrades.
 - `tests/cliVectors.test.ts` and `internal/protocol/web_vectors_test.go` in the CLI check the same signed messages and encrypted payloads.
 
-The last recorded results are in [storage-cli-interop-results.md](storage-cli-interop-results.md).
+The last recorded results are in [storage-cli-interop-results.md](storage-cli-interop-results.md), including those with tc-vrm-viewer.
