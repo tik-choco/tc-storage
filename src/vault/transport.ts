@@ -5,6 +5,7 @@ import { readPeers } from '../p2p/p2pMist.js'
 import { ensureMistRuntimeInitialized, loadMistModule } from '../storage/mistStorage.js'
 import { appRoomConflict, subscribeVaultRooms, withVaultHost } from './host.js'
 import { MistEventId } from '../p2p/mistEvents.js'
+import { createPutQueue } from './putQueue.js'
 
 export async function vaultMist() {
   const mist = await loadMistModule()
@@ -22,6 +23,7 @@ export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportO
   const rooms = new Map<string, {
     transport: EscrowTransport; refs: number; joined: Promise<void>; close: () => void
   }>()
+  const puts = createPutQueue()
   const messages = new Map<string, Set<(id: string, bytes: Uint8Array) => void>>()
   const peers = new Map<string, Set<(id: string, joined: boolean) => void>>()
   function subscribe<T>(listeners: Map<string, Set<T>>, room: string, cb: T) {
@@ -29,6 +31,9 @@ export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportO
     listeners.set(room, set)
     set.add(cb)
     return () => { set.delete(cb); if (!set.size) listeners.delete(room) }
+  }
+  const deliver = (id: string, from: string, bytes: Uint8Array) => {
+    for (const cb of messages.get(id) ?? []) cb(from, bytes)
   }
   return {
     join(id) {
@@ -38,9 +43,10 @@ export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportO
       const node = options.createNode()
       const transport = createMistVaultTransport({ ...options, createNode: () => node })
       const offMessage = transport.onMessage(id, (from, bytes) => {
-        for (const cb of messages.get(id) ?? []) cb(from, bytes)
+        if (!puts.receive(id, from, bytes)) deliver(id, from, bytes)
       })
       const offPeer = transport.onPeer(id, (from, joined) => {
+        if (!joined) puts.drop(id, from)
         for (const cb of peers.get(id) ?? []) cb(from, joined)
       })
       let cancel!: () => void
@@ -51,6 +57,7 @@ export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportO
         transport, refs: 1, joined: Promise.race([transport.join(id), cancelled]),
         close() {
           cancel()
+          puts.drop(id)
           offMessage()
           offPeer()
           transport.leave(id)
@@ -73,7 +80,7 @@ export function createVaultTransport(overrides: Partial<Omit<MistVaultTransportO
     send(id, to, bytes) {
       const room = rooms.get(id)
       if (!room) throw new EscrowRequestError('transport', 'Vault room not joined')
-      room.transport.send(id, to, bytes)
+      puts.send(id, to, bytes, data => room.transport.send(id, to, data), data => { if (to) deliver(id, to, data) })
     },
     onMessage: (id, cb) => subscribe(messages, id, cb),
     onPeer: (id, cb) => subscribe(peers, id, cb),
