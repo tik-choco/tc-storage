@@ -15,6 +15,14 @@ CLI p256, web app current: passed
 CLI p256, web app p256: passed
 ```
 
+First run, 2026-12-28 (UTC): [run 52336275080](https://github.com/tik-choco/tc-storage/actions/runs/52336275080), successful.
+
+- Commit: `02c341dd9fca2193a11d0de770ba9e0f690262f0` (`develop`)
+- Node.js 22.24.0, Go 1.27.5, linux/amd64
+- `npm run test`: 396 passed, 0 failed, 0 skipped
+- `go vet ./...` passed; `go test`: 53 tests passed, 0 failed, 1 skipped (run by the next command)
+- `node scripts/folder-access-interop.mjs`: all 4 combinations passed; the output of this step ends with the four lines above
+
 The tests that need tc-vrm-viewer are not part of this workflow. The sections below are results from local runs.
 
 ## 2026-12-29: key handover, with tc-vrm-viewer
