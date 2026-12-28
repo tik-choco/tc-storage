@@ -184,7 +184,7 @@ func (r *Runtime) ensureEventCallback() {
 	r.eventMu.Unlock()
 
 	r.mist.SetEventCallback(func(_ uint32, _ string, data []byte) {
-		env, ok := protocol.ParseEnvelopeBytes(data)
+		env, verified, ok := protocol.ParseSignedEnvelope(data)
 		if !ok {
 			return
 		}
@@ -199,7 +199,7 @@ func (r *Runtime) ensureEventCallback() {
 		if logger != nil {
 			logger(env)
 		}
-		if !protocol.VerifyEnvelope(env) {
+		if !verified {
 			return // reject envelopes without a valid Ed25519 signature
 		}
 		for _, ch := range subs {
@@ -470,10 +470,7 @@ func (r *Runtime) rememberRemoteFiles(bundle domain.FolderBundle) {
 		if file.ID == "" || file.DeletedAt != "" {
 			continue
 		}
-		cid := file.LastShareCID
-		if cid == "" {
-			cid = file.LastCID
-		}
+		cid := folderContentCID(file)
 		r.rememberRemoteFile(RemoteFile{
 			FolderID: file.FolderID,
 			FileID:   file.ID,
@@ -980,7 +977,7 @@ func (r *Runtime) PutFile(ctx context.Context, sandboxName string, passphrase st
 		Folder:     folder,
 		File:       file,
 	}
-	encrypted, err := protocol.EncryptJSON(bundle, strings.TrimSpace(passphrase))
+	encrypted, err := protocol.EncryptJSON(bundle, passphrase)
 	if err != nil {
 		return "", err
 	}
@@ -1110,7 +1107,7 @@ func (r *Runtime) GetFile(ctx context.Context, cid string, passphrase string) (d
 	if err := json.Unmarshal(bytes, &encrypted); err != nil {
 		return domain.FileRecord{}, err
 	}
-	bundle, err := protocol.DecryptJSON[domain.FileBundle](encrypted, strings.TrimSpace(passphrase))
+	bundle, err := protocol.DecryptJSON[domain.FileBundle](encrypted, passphrase)
 	if err != nil {
 		return domain.FileRecord{}, err
 	}

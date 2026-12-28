@@ -3,16 +3,22 @@ package protocol
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-
-	"crypto/pbkdf2"
 )
 
+// Payloads have the format of src/crypto/crypto.ts. The web app writes
+// HKDF-SHA256 and reads both; this CLI also reads both, but writes
+// PBKDF2-SHA256, because put-file accepts passphrases typed by a person.
 const (
+	kdfHKDF   = "HKDF-SHA256"
+	kdfPBKDF2 = "PBKDF2-SHA256"
+
 	webCryptoIterations = 210000
 	minIterations       = 100000
 	maxIterations       = 1000000
@@ -29,6 +35,7 @@ type EncryptedPayload struct {
 }
 
 func EncryptJSON(value any, passphrase string) (EncryptedPayload, error) {
+	passphrase = TrimSpace(passphrase)
 	if passphrase == "" {
 		return EncryptedPayload{}, fmt.Errorf("passphrase is required")
 	}
@@ -44,7 +51,7 @@ func EncryptJSON(value any, passphrase string) (EncryptedPayload, error) {
 	if err != nil {
 		return EncryptedPayload{}, err
 	}
-	key, err := pbkdf2.Key(sha256.New, passphrase, salt, webCryptoIterations, 32)
+	key, err := deriveKey(passphrase, salt, kdfPBKDF2, webCryptoIterations)
 	if err != nil {
 		return EncryptedPayload{}, err
 	}
@@ -59,7 +66,7 @@ func EncryptJSON(value any, passphrase string) (EncryptedPayload, error) {
 	return EncryptedPayload{
 		Version:    1,
 		Algorithm:  "AES-GCM",
-		KDF:        "PBKDF2-SHA256",
+		KDF:        kdfPBKDF2,
 		Iterations: webCryptoIterations,
 		Salt:       base64.StdEncoding.EncodeToString(salt),
 		IV:         base64.StdEncoding.EncodeToString(iv),
@@ -69,6 +76,7 @@ func EncryptJSON(value any, passphrase string) (EncryptedPayload, error) {
 
 func DecryptJSON[T any](payload EncryptedPayload, passphrase string) (T, error) {
 	var zero T
+	passphrase = TrimSpace(passphrase)
 	if passphrase == "" {
 		return zero, fmt.Errorf("passphrase is required")
 	}
@@ -78,7 +86,7 @@ func DecryptJSON[T any](payload EncryptedPayload, passphrase string) (T, error) 
 	salt, _ := base64.StdEncoding.DecodeString(payload.Salt)
 	iv, _ := base64.StdEncoding.DecodeString(payload.IV)
 	cipherText, _ := base64.StdEncoding.DecodeString(payload.CipherText)
-	key, err := pbkdf2.Key(sha256.New, passphrase, salt, payload.Iterations, 32)
+	key, err := deriveKey(passphrase, salt, payload.KDF, payload.Iterations)
 	if err != nil {
 		return zero, err
 	}
@@ -101,11 +109,20 @@ func DecryptJSON[T any](payload EncryptedPayload, passphrase string) (T, error) 
 }
 
 func (p EncryptedPayload) Validate() error {
-	if p.Version != 1 || p.Algorithm != "AES-GCM" || p.KDF != "PBKDF2-SHA256" {
+	if p.Version != 1 || p.Algorithm != "AES-GCM" {
 		return fmt.Errorf("unsupported encryption format")
 	}
-	if p.Iterations < minIterations || p.Iterations > maxIterations {
-		return fmt.Errorf("invalid encryption iterations")
+	switch p.KDF {
+	case kdfHKDF:
+		if p.Iterations != 0 {
+			return fmt.Errorf("invalid encryption iterations")
+		}
+	case kdfPBKDF2:
+		if p.Iterations < minIterations || p.Iterations > maxIterations {
+			return fmt.Errorf("invalid encryption iterations")
+		}
+	default:
+		return fmt.Errorf("unsupported encryption format")
 	}
 	salt, err := base64.StdEncoding.DecodeString(p.Salt)
 	if err != nil || len(salt) != 16 {
@@ -120,6 +137,13 @@ func (p EncryptedPayload) Validate() error {
 		return fmt.Errorf("invalid ciphertext")
 	}
 	return nil
+}
+
+func deriveKey(passphrase string, salt []byte, kdf string, iterations int) ([]byte, error) {
+	if kdf == kdfHKDF {
+		return hkdf.Key(sha256.New, []byte(passphrase), salt, "", 32)
+	}
+	return pbkdf2.Key(sha256.New, passphrase, salt, iterations, 32)
 }
 
 func randomBytes(size int) ([]byte, error) {

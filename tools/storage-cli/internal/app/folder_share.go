@@ -268,10 +268,7 @@ func (r *Runtime) downloadBundleFiles(ctx context.Context, share protocol.Pendin
 		if file.DeletedAt != "" {
 			continue
 		}
-		cid := file.LastShareCID
-		if cid == "" {
-			cid = file.LastCID
-		}
+		cid := folderContentCID(file)
 		if cid == "" {
 			result.Skipped = append(result.Skipped, file.Name+" (no content cid)")
 			continue
@@ -300,6 +297,12 @@ func (r *Runtime) downloadBundleFiles(ctx context.Context, share protocol.Pendin
 		log("saved %s (%d bytes)", rel, len(data))
 	}
 	return result, nil
+}
+
+// folderContentCID returns the content that the folder key opens. LastShareCID
+// is the copy for a link to the single file, which has a key of its own.
+func folderContentCID(file domain.FileRecord) string {
+	return orDefault(file.LastCID, file.LastShareCID)
 }
 
 // fetchFileContent retrieves an encrypted file bundle and returns the decoded

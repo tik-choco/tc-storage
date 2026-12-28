@@ -37,6 +37,8 @@ type webPeer struct {
 	callback mist.EventFunc
 	sent     []string
 	received []string
+	rejected []string // sent messages whose signature the web app did not accept
+	accepted []string
 }
 
 func startWebPeer(t *testing.T, version, identityPath string) *webPeer {
@@ -86,8 +88,24 @@ func (p *webPeer) readEnvelopes() {
 		}
 		var message struct {
 			Envelope json.RawMessage `json:"envelope"`
+			Checked  *struct {
+				Type     string `json:"type"`
+				Verified bool   `json:"verified"`
+			} `json:"checked"`
 		}
-		if json.Unmarshal(line, &message) != nil || message.Envelope == nil {
+		if json.Unmarshal(line, &message) != nil {
+			continue
+		}
+		if checked := message.Checked; checked != nil {
+			p.mu.Lock()
+			if checked.Verified {
+				p.accepted = append(p.accepted, checked.Type)
+			} else {
+				p.rejected = append(p.rejected, checked.Type)
+			}
+			p.mu.Unlock()
+		}
+		if message.Envelope == nil {
 			continue
 		}
 		p.mu.Lock()
@@ -136,6 +154,74 @@ func (p *webPeer) types() (sent, received []string) {
 	return slices.Clone(p.sent), slices.Clone(p.received)
 }
 
+func (p *webPeer) announceFolders(t *testing.T) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, err := io.WriteString(p.stdin, "{\"announceFolder\":true}\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitForCheck returns whether the web app accepted the signature of a message
+// of this type.
+func (p *webPeer) waitForCheck(t *testing.T, messageType string) bool {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		p.mu.Lock()
+		accepted, rejected := slices.Contains(p.accepted, messageType), slices.Contains(p.rejected, messageType)
+		p.mu.Unlock()
+		if accepted || rejected {
+			return !rejected
+		}
+	}
+	t.Fatalf("the web app did not receive %s", messageType)
+	return false
+}
+
+// checkFolderChanges exchanges complete folder records in both directions.
+func checkFolderChanges(t *testing.T, web *webPeer, rt *Runtime) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	events := rt.StartContentSync(ctx)
+	web.announceFolders(t)
+	for range 2 {
+		select {
+		case event := <-events:
+			if event.Type != "folder-change" || event.Err != nil {
+				t.Fatalf("unexpected event %+v", event)
+			}
+		case <-ctx.Done():
+			t.Fatal("a folder change of the web app was not accepted")
+		}
+	}
+	const child = "共有\u3000資料/下位\u3000資料"
+	path, err := rt.Sandbox.Resolve(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.DeleteLocalPath(ctx, child); err != nil {
+		t.Fatal(err)
+	}
+	if !web.waitForCheck(t, "folder-deleted") {
+		t.Fatal("the web app rejected the signature of a folder change")
+	}
+	name := "共有\u3000資料/追加\u3000分.txt"
+	if _, err := rt.writeSandboxFile(name, []byte("added")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.StoreLocalFile(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if !web.waitForCheck(t, "file-upserted") {
+		t.Fatal("the web app rejected the signature of a file change")
+	}
+}
+
 func TestInteropFolderShareWithWebApp(t *testing.T) {
 	if os.Getenv("TC_INTEROP_PEER") == "" {
 		t.Skip("run scripts/folder-access-interop.mjs")
@@ -149,7 +235,7 @@ func TestInteropFolderShareWithWebApp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fetch := func(web *webPeer, sandbox string, timeout time.Duration) (FolderShareResult, string, error) {
+			fetch := func(web *webPeer, sandbox string, timeout time.Duration) (FolderShareResult, *Runtime, error) {
 				rt, err := NewRuntime(Config{
 					SandboxRoot: filepath.Join(root, sandbox),
 					StatePath:   filepath.Join(root, "state.json"),
@@ -163,19 +249,27 @@ func TestInteropFolderShareWithWebApp(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
 				result, err := rt.FetchFolderShare(ctx, web.url, func(line string) { t.Log(line) })
-				data, _, _ := rt.Sandbox.ReadFile("Shared/hello.txt")
-				return result, string(data), err
+				return result, rt, err
 			}
 
 			identityPath := filepath.Join(root, "owner.json")
 			web := startWebPeer(t, webVersion, identityPath)
-			result, content, err := fetch(web, "first", 60*time.Second)
+			result, rt, err := fetch(web, "first", 60*time.Second)
 			sent, received := web.types()
 			if err != nil {
 				t.Fatalf("%v (sent %v, received %v)", err, sent, received)
 			}
-			if len(result.Files) != 1 || content != "hello" {
-				t.Fatalf("result %+v, content %q", result, content)
+			want := map[string]string{"Shared/hello.txt": "hello"}
+			if currentCLI {
+				want = map[string]string{"共有\u3000資料/報告\u3000書.txt": "hello", "共有\u3000資料/legacy.txt": "older"}
+			}
+			if len(result.Files) != len(want) || len(result.Skipped) != 0 {
+				t.Fatalf("result %+v", result)
+			}
+			for name, content := range want {
+				if data, _, err := rt.Sandbox.ReadFile(name); err != nil || string(data) != content {
+					t.Fatalf("%s: content %q, error %v", name, data, err)
+				}
 			}
 			wantSent, wantGrant := "folder-access-request", "folder-access-grant"
 			if currentCLI {
@@ -188,6 +282,13 @@ func TestInteropFolderShareWithWebApp(t *testing.T) {
 				t.Fatalf("sent %v, received %v", sent, received)
 			}
 
+			if !web.waitForCheck(t, "folder-access-request") {
+				t.Fatal("the web app rejected the signature of the request")
+			}
+
+			if currentCLI {
+				checkFolderChanges(t, web, rt)
+			}
 			if !currentCLI || webVersion != "current" {
 				return
 			}

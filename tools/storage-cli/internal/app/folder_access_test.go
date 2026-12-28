@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"tc-storage-cli/internal/domain"
 	"tc-storage-cli/internal/protocol"
 )
 
@@ -204,5 +205,17 @@ func TestFolderAccessRejectsChangedHybridGrant(t *testing.T) {
 				t.Fatalf("a changed grant was accepted: %q", key)
 			}
 		})
+	}
+}
+
+func TestFolderContentCIDUsesTheFolderKeyCopy(t *testing.T) {
+	for _, test := range []struct{ last, share, want string }{
+		{"folder-copy", "single-file-copy", "folder-copy"},
+		{"folder-copy", "", "folder-copy"},
+		{"", "older", "older"},
+	} {
+		if got := folderContentCID(domain.FileRecord{LastCID: test.last, LastShareCID: test.share}); got != test.want {
+			t.Errorf("%+v: got %q", test, got)
+		}
 	}
 }

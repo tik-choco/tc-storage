@@ -1,11 +1,8 @@
 package protocol
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
-	"strconv"
 
 	"tc-storage-cli/internal/domain"
 )
@@ -60,16 +57,28 @@ func SignEnvelope(envelope ShareEnvelope, identity DidIdentity) (ShareEnvelope, 
 	return envelope, nil
 }
 
-// VerifyEnvelope checks the Ed25519 signature against the sender's did:key.
+// VerifyEnvelope checks the Ed25519 signature of an envelope made in this
+// process. Received messages need ParseSignedEnvelope.
 func VerifyEnvelope(envelope ShareEnvelope) bool {
-	if envelope.Signature == "" || !IsEd25519DidKey(envelope.From) {
-		return false
-	}
 	payload, err := EnvelopeSigningPayload(envelope)
-	if err != nil {
-		return false
+	return err == nil && verifyPayload(envelope, payload)
+}
+
+// ParseSignedEnvelope decodes a received message like ParseEnvelopeBytes and
+// reports whether its Ed25519 signature matches the sender's did:key. The
+// signature is checked against the message as received, including fields that
+// ShareEnvelope does not have.
+func ParseSignedEnvelope(data []byte) (envelope ShareEnvelope, verified, ok bool) {
+	envelope, ok = ParseEnvelopeBytes(data)
+	if !ok {
+		return ShareEnvelope{}, false, false
 	}
-	return VerifyWithDid(envelope.From, payload, envelope.Signature)
+	payload, err := canonicalEnvelope(data)
+	return envelope, err == nil && verifyPayload(envelope, payload), true
+}
+
+func verifyPayload(envelope ShareEnvelope, payload string) bool {
+	return envelope.Signature != "" && VerifyWithDid(envelope.From, payload, envelope.Signature)
 }
 
 // Short abbreviates long identifiers (did:key, cids) for log/progress output.
@@ -93,66 +102,11 @@ func ParseEnvelopeBytes(data []byte) (ShareEnvelope, bool) {
 	return env, true
 }
 
+// EnvelopeSigningPayload returns the text that is signed for an envelope.
 func EnvelopeSigningPayload(envelope ShareEnvelope) (string, error) {
 	raw, err := json.Marshal(envelope)
 	if err != nil {
 		return "", err
 	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", err
-	}
-	if object, ok := value.(map[string]any); ok {
-		delete(object, "signature")
-	}
-	return stableStringify(value), nil
-}
-
-func stableStringify(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "null"
-	case string:
-		return strconv.Quote(v)
-	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	case []any:
-		var buf bytes.Buffer
-		buf.WriteByte('[')
-		for i, item := range v {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			buf.WriteString(stableStringify(item))
-		}
-		buf.WriteByte(']')
-		return buf.String()
-	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key, item := range v {
-			if item != nil {
-				keys = append(keys, key)
-			}
-		}
-		sort.Strings(keys)
-		var buf bytes.Buffer
-		buf.WriteByte('{')
-		for i, key := range keys {
-			if i > 0 {
-				buf.WriteByte(',')
-			}
-			buf.WriteString(strconv.Quote(key))
-			buf.WriteByte(':')
-			buf.WriteString(stableStringify(v[key]))
-		}
-		buf.WriteByte('}')
-		return buf.String()
-	default:
-		return fmt.Sprintf("%v", v)
-	}
+	return canonicalEnvelope(raw)
 }

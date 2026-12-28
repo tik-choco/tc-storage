@@ -22,11 +22,11 @@ go run ./cmd/tc-storage get-file local-... passphrase
 
 ## Compatibility
 
-- Encrypted storage payloads use the web app format: `AES-GCM`, `PBKDF2-SHA256`, `210000` iterations, 16-byte salt, 12-byte IV.
+- Encrypted storage payloads use the web app format (`src/crypto/crypto.ts`): `AES-GCM`, 16-byte salt, 12-byte IV. The CLI reads `HKDF-SHA256`, which the web app writes today, and the older `PBKDF2-SHA256`. It writes `PBKDF2-SHA256` with `210000` iterations, because `put-file` accepts typed passphrases.
 - File bundles use the same JSON field names as `src/storage/domain.ts`.
 - `tc-share` URLs are parsed with the same base64url JSON payload shape as `src/share/shareLinks.ts`.
 - Folder keys are received with P-256 and ML-KEM-768 combined, or with P-256 alone from older web app versions. See `docs/folder-access-key-exchange.md` in the repository root.
-- Share envelope signing payloads use deterministic key ordering matching `src/p2p/p2pEnvelope.ts`.
+- Share envelope signing payloads are the same text, byte for byte, as in `src/p2p/p2pEnvelope.ts`: strings and numbers as `JSON.stringify` writes them and keys in English collation order. Received messages are checked as they arrived, including fields the CLI does not know.
 
 ## Sandbox
 
