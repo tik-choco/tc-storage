@@ -77,11 +77,11 @@ export function createEnvelopeActions(options: EnvelopeOptions) {
       handleFileContentRepairRequest(envelope)
       return
     }
-    if (envelope.type === 'folder-access-request') {
+    if (envelope.type === 'folder-access-request' || envelope.type === 'folder-access-request-v2') {
       handleFolderAccessRequest(envelope)
       return
     }
-    if (envelope.type === 'folder-access-grant') {
+    if (envelope.type === 'folder-access-grant' || envelope.type === 'folder-access-grant-v2') {
       void handleFolderAccessGrant(envelope)
       return
     }

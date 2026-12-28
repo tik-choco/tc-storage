@@ -1,11 +1,13 @@
 import { createAccessRequestKey, decryptFolderKeyGrant, encryptFolderKeyForRequest, type AccessRequestKey } from '../crypto/accessGrantCrypto.js'
+import { createHybridAccessRequestKey, decryptFolderKeyHybrid, encryptFolderKeyHybrid, accessGrantSuite, accessGrantVersion, hybridAccessRequestId, isHybridAccessRequest, requestIdPromisesHybrid, type HybridAccessRequestKey } from '../crypto/accessGrantHybrid.js'
 import { pendingShareKey, type FolderAccessMode, type FolderAccessRequest, type Notice, type PendingShare } from './appTypes.js'
 import type { MistShare, MutableRef, SetState } from './appControllerTypes.js'
 import type { FolderRecord, StorageSnapshot } from '../storage/domain.js'
 import { describeError } from '../util/errors.js'
 import { isEd25519DidKey } from '../crypto/didIdentity.js'
-import { folderAccessGrantProof, matchesFolderAccessGrantProof, matchesFolderKeyHash } from '../crypto/folderKeyProof.js'
+import { folderAccessGrantProof, folderKeyHash, matchesFolderAccessGrantProof, matchesFolderKeyHash } from '../crypto/folderKeyProof.js'
 import { hasFolderAccessGrant, saveFolderAccessGrants, withFolderAccessGrant, type FolderAccessGrants } from '../folder/folderAccessGrants.js'
+import type { HybridAccessPeers } from '../folder/hybridAccessPeers.js'
 import type { AppSettings } from '../storage/localSettings.js'
 import type { ShareEnvelope } from '../p2p/p2p.js'
 
@@ -13,6 +15,7 @@ export type RequestKeyEntry = AccessRequestKey & {
   accessGrantMode?: 'owner' | 'shared'
   folderId: string
   folderKeyHash?: string
+  hybrid: HybridAccessRequestKey
   ownerNodeId?: string
   roomId: string
   requestId: string
@@ -47,6 +50,7 @@ interface AccessOptions {
   folderAccessModesRef: MutableRef<Record<string, FolderAccessMode>>
   handledAccessRequestsRef: MutableRef<Record<string, HandledAccessRequest>>
   folderKeysRef: MutableRef<Record<string, string>>
+  hybridAccessPeersRef: MutableRef<HybridAccessPeers>
   networkRef: MutableRef<MistShare>
   openFolderAccessRequests: (folderId: string) => void
   setFolderAccessRequests: SetState<FolderAccessRequest[]>
@@ -60,7 +64,7 @@ interface AccessOptions {
 
 export function createAccessActions(options: AccessOptions) {
   const {
-    accessRequestKeysRef, folderAccessGrantsRef, folderAccessModesRef, folderKeysRef, handledAccessRequestsRef, networkRef, openFolderAccessRequests, setFolderAccessRequests,
+    accessRequestKeysRef, folderAccessGrantsRef, folderAccessModesRef, folderKeysRef, handledAccessRequestsRef, hybridAccessPeersRef, networkRef, openFolderAccessRequests, setFolderAccessRequests,
     setFolderKeys, setImportKeys, setNotice, setPendingShares, settingsRef, snapshotRef,
   } = options
 
@@ -91,43 +95,37 @@ export function createAccessActions(options: AccessOptions) {
     const existing = accessRequestKeysRef.current[key]
     if (existing) {
       if (Date.now() - (existing.sentAt ?? 0) < accessRequestResendCooldownMs) return
-      resendFolderAccessRequest(key, existing, share)
+      // Same requestId and keys as the first send; no notice, since that one already announced the
+      // request and resends may repeat on every retry tick.
+      const refreshed = { ...existing, sentAt: Date.now() }
+      accessRequestKeysRef.current = { ...accessRequestKeysRef.current, [key]: refreshed, [existing.requestId]: refreshed }
+      broadcastFolderAccessRequest(refreshed, share)
       return
     }
     try {
       const accessKey = await createAccessRequestKey()
-      const requestId = `access-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-      const entry = { ...accessKey, accessGrantMode, folderId: share.folderId, folderKeyHash: share.folderKeyHash, ownerNodeId: share.ownerNodeId, requestId, roomId: share.roomId, sentAt: Date.now() }
+      const hybrid = await createHybridAccessRequestKey()
+      const requestId = hybridAccessRequestId(hybrid)
+      const entry: RequestKeyEntry = { ...accessKey, hybrid, accessGrantMode, folderId: share.folderId, folderKeyHash: share.folderKeyHash, ownerNodeId: share.ownerNodeId, requestId, roomId: share.roomId, sentAt: Date.now() }
       accessRequestKeysRef.current = {
         ...accessRequestKeysRef.current,
         [key]: entry,
         [requestId]: entry,
       }
-      networkRef.current.broadcastShare({
-        type: 'folder-access-request',
-        clock: 0,
-        folderId: share.folderId,
-        folderName: share.folderName,
-        accessGrantMode,
-        folderKeyHash: share.folderKeyHash,
-        targetNodeId: accessGrantMode === 'shared' ? undefined : share.ownerNodeId,
-        requestId,
-        accessPublicKey: accessKey.publicKey,
-      }, share.roomId)
+      broadcastFolderAccessRequest(entry, share)
       setNotice({ tone: 'info', text: '共有フォルダーへの参加承認をリクエストしました' })
     } catch (error) {
       setNotice({ tone: 'error', text: describeError(error, '参加リクエストを作成できませんでした') })
     }
   }
 
-  // Re-broadcasts a still-pending request with its original requestId and keys; no notice, since
-  // the first send already announced the request and resends may repeat on every retry tick.
-  function resendFolderAccessRequest(key: string, entry: RequestKeyEntry, share: PendingShare): void {
+  // Offers both methods at once instead of falling back after a timeout: whoever can drop messages
+  // could force a timeout. An approver that supports the hybrid method ignores the P-256-only
+  // request because of its requestId (see hybridAccessRequestId), an older one does not know the
+  // hybrid type and answers the P-256-only request.
+  function broadcastFolderAccessRequest(entry: RequestKeyEntry, share: PendingShare): void {
     const accessGrantMode: NonNullable<ShareEnvelope['accessGrantMode']> = entry.accessGrantMode === 'shared' ? 'shared' : 'owner'
-    const refreshed = { ...entry, sentAt: Date.now() }
-    accessRequestKeysRef.current = { ...accessRequestKeysRef.current, [key]: refreshed, [entry.requestId]: refreshed }
-    networkRef.current.broadcastShare({
-      type: 'folder-access-request',
+    const common = {
       clock: 0,
       folderId: entry.folderId,
       folderName: share.folderName,
@@ -135,14 +133,29 @@ export function createAccessActions(options: AccessOptions) {
       folderKeyHash: entry.folderKeyHash,
       targetNodeId: accessGrantMode === 'shared' ? undefined : entry.ownerNodeId,
       requestId: entry.requestId,
-      accessPublicKey: entry.publicKey,
+    }
+    networkRef.current.broadcastShare({
+      ...common,
+      type: 'folder-access-request-v2',
+      accessVersion: accessGrantVersion,
+      accessSuite: accessGrantSuite,
+      accessPublicKey: entry.hybrid.publicKey,
+      accessKemPublicKey: entry.hybrid.kemPublicKey,
     }, entry.roomId)
+    // Only the owner may answer and is known to support the hybrid method: do not offer less.
+    if (accessGrantMode === 'owner' && entry.ownerNodeId && hybridAccessPeersRef.current.has(entry.ownerNodeId)) return
+    networkRef.current.broadcastShare({ ...common, type: 'folder-access-request', accessPublicKey: entry.publicKey }, entry.roomId)
   }
 
   function handleFolderAccessRequest(envelope: ShareEnvelope): void {
     if (envelope.targetNodeId && envelope.targetNodeId !== settingsRef.current.nodeId) return
     if (!isEd25519DidKey(envelope.from)) return
     if (!envelope.folderId || !envelope.requestId || !envelope.accessPublicKey) return
+    const hybrid = envelope.type === 'folder-access-request-v2'
+    if (hybrid && !isHybridAccessRequest(envelope)) return
+    // The requester supports the hybrid method and sent such a request as well. If that one got
+    // lost or was held back, wait for the resend instead of handing the key over with P-256 alone.
+    if (!hybrid && requestIdPromisesHybrid(envelope.requestId)) return
     const requestGrantMode = envelope.accessGrantMode === 'shared' ? 'shared' : 'owner'
     if (requestGrantMode !== 'shared' && envelope.targetNodeId !== settingsRef.current.nodeId) return
     const folder = snapshotRef.current.folders.find((item) => item.id === envelope.folderId && !item.deletedAt)
@@ -150,6 +163,15 @@ export function createAccessActions(options: AccessOptions) {
     if (!folder?.shareEnabled || !folderKey) return
     if (!matchesFolderKeyHash(folder.id, folderKey, envelope.folderKeyHash)) return
     const request = accessRequestFromEnvelope(envelope, folder)
+    if (hybrid) {
+      hybridAccessPeersRef.current.observe(request.nodeId)
+    } else if (hybridAccessPeersRef.current.has(request.nodeId)) {
+      // Old versions resend every 30 seconds; tell the user once per request.
+      const known = Boolean(handledAccessRequestsRef.current[request.id])
+      rememberHandledAccessRequest(request.id, 'pending')
+      if (!known) refuseDowngradedRequest(request)
+      return
+    }
     // A requester only resends while it is still waiting, so a request from a node we already
     // approved means our grant never landed (p2p.ts drops per-peer send failures without
     // surfacing an error) or the requester reloaded and re-minted its request. Either way the
@@ -176,6 +198,11 @@ export function createAccessActions(options: AccessOptions) {
     setNotice({ tone: 'info', text: `${request.folderName ?? folder.name} への参加リクエストがあります` })
   }
 
+  function refuseDowngradedRequest(request: FolderAccessRequest): void {
+    setFolderAccessRequests((current) => current.filter((item) => item.id !== request.id))
+    setNotice({ tone: 'error', text: `${request.profile?.name?.trim() || request.nodeId} からの古い方式の参加リクエストを拒否しました。相手のアプリを最新版に更新してください` })
+  }
+
   async function approveFolderAccess(request: FolderAccessRequest): Promise<void> {
     const folder = snapshotRef.current.folders.find((item) => item.id === request.folderId && !item.deletedAt)
     const folderKey = folder ? folderKeysRef.current[folder.id] : ''
@@ -191,9 +218,13 @@ export function createAccessActions(options: AccessOptions) {
 
   async function sendFolderAccessGrant(request: FolderAccessRequest, folder: FolderRecord, folderKey: string, options: { silent?: boolean } = {}): Promise<boolean> {
     try {
-      const grant = await encryptFolderKeyForRequest(folderKey, request.publicKey)
+      // The request may have been listed before this node was confirmed to support the hybrid method.
+      if (!request.kemPublicKey && hybridAccessPeersRef.current.has(request.nodeId)) {
+        refuseDowngradedRequest(request)
+        return false
+      }
       networkRef.current.broadcastShare({
-        type: 'folder-access-grant',
+        ...await sealFolderKey(request, folder, folderKey),
         clock: snapshotRef.current.clock,
         folderId: folder.id,
         folderName: folder.name,
@@ -201,15 +232,37 @@ export function createAccessActions(options: AccessOptions) {
         targetNodeId: request.nodeId,
         requestId: request.requestId,
         accessGrantProof: folderAccessGrantProof(folderKey, folder.id, request.requestId, request.nodeId),
-        accessGrantPublicKey: grant.publicKey,
-        accessGrantIv: grant.iv,
-        accessGrantCipherText: grant.cipherText,
       }, request.roomId)
       return true
     } catch (error) {
       if (!options.silent) setNotice({ tone: 'error', text: describeError(error, '参加承認を送信できませんでした') })
       return false
     }
+  }
+
+  async function sealFolderKey(request: FolderAccessRequest, folder: FolderRecord, folderKey: string) {
+    if (!request.kemPublicKey) {
+      const grant = await encryptFolderKeyForRequest(folderKey, request.publicKey)
+      return { type: 'folder-access-grant', accessGrantPublicKey: grant.publicKey, accessGrantIv: grant.iv, accessGrantCipherText: grant.cipherText } as const
+    }
+    const grant = await encryptFolderKeyHybrid(folderKey, { publicKey: request.publicKey, kemPublicKey: request.kemPublicKey }, {
+      roomId: request.roomId,
+      folderId: folder.id,
+      folderKeyHash: folderKeyHash(folder.id, folderKey),
+      requestId: request.requestId,
+      requesterNodeId: request.nodeId,
+      approverNodeId: settingsRef.current.nodeId,
+    })
+    hybridAccessPeersRef.current.confirm(request.nodeId)
+    return {
+      type: 'folder-access-grant-v2',
+      accessVersion: accessGrantVersion,
+      accessSuite: accessGrantSuite,
+      accessGrantPublicKey: grant.publicKey,
+      accessGrantKemCipherText: grant.kemCipherText,
+      accessGrantIv: grant.iv,
+      accessGrantCipherText: grant.cipherText,
+    } as const
   }
 
   function rejectFolderAccess(request: FolderAccessRequest): void {
@@ -263,6 +316,9 @@ export function createAccessActions(options: AccessOptions) {
 
   async function handleFolderAccessGrant(envelope: ShareEnvelope): Promise<void> {
     if (!envelope.folderId || !envelope.requestId) return
+    const hybrid = envelope.type === 'folder-access-grant-v2'
+    // A method this version does not know must not mark the request as answered either.
+    if (hybrid && (envelope.accessVersion !== accessGrantVersion || envelope.accessSuite !== accessGrantSuite)) return
     clearGrantedAccessRequest(envelope)
     if (envelope.targetNodeId && envelope.targetNodeId !== settingsRef.current.nodeId) return
     if (!envelope.accessGrantPublicKey || !envelope.accessGrantIv || !envelope.accessGrantCipherText) return
@@ -271,17 +327,38 @@ export function createAccessActions(options: AccessOptions) {
     const accessGrantMode = entry.accessGrantMode === 'shared' ? 'shared' : 'owner'
     if (accessGrantMode === 'owner' && (!entry.ownerNodeId || !isEd25519DidKey(entry.ownerNodeId) || envelope.from !== entry.ownerNodeId)) return
     if (accessGrantMode === 'shared' && !isEd25519DidKey(envelope.from)) return
+    if (hybrid) {
+      if (!envelope.accessGrantKemCipherText || !entry.folderKeyHash) return
+    } else if (hybridAccessPeersRef.current.has(envelope.from)) {
+      setNotice({ tone: 'error', text: '古い方式の承認レスポンスを拒否しました。相手のアプリを最新版に更新してから、もう一度承認してもらってください' })
+      return
+    }
     try {
-      const passphrase = await decryptFolderKeyGrant({
-        cipherText: envelope.accessGrantCipherText,
-        iv: envelope.accessGrantIv,
-        privateKey: entry.privateKey,
-        publicKey: envelope.accessGrantPublicKey,
-      })
+      const passphrase = hybrid
+        ? await decryptFolderKeyHybrid({
+          cipherText: envelope.accessGrantCipherText,
+          iv: envelope.accessGrantIv,
+          kemCipherText: envelope.accessGrantKemCipherText ?? '',
+          publicKey: envelope.accessGrantPublicKey,
+        }, entry.hybrid, {
+          roomId: entry.roomId,
+          folderId: entry.folderId,
+          folderKeyHash: entry.folderKeyHash ?? '',
+          requestId: entry.requestId,
+          requesterNodeId: settingsRef.current.nodeId,
+          approverNodeId: envelope.from,
+        })
+        : await decryptFolderKeyGrant({
+          cipherText: envelope.accessGrantCipherText,
+          iv: envelope.accessGrantIv,
+          privateKey: entry.privateKey,
+          publicKey: envelope.accessGrantPublicKey,
+        })
       if (!matchesFolderKeyHash(envelope.folderId, passphrase, entry.folderKeyHash)) {
         setNotice({ tone: 'error', text: '承認レスポンスのフォルダーキー検証に失敗しました' })
         return
       }
+      if (hybrid) hybridAccessPeersRef.current.confirm(envelope.from)
       folderKeysRef.current = { ...folderKeysRef.current, [envelope.folderId]: passphrase }
       setFolderKeys((current) => ({ ...current, [envelope.folderId ?? '']: passphrase }))
       setPendingShares((current) => current.map((share) => (
@@ -308,6 +385,7 @@ export function createAccessActions(options: AccessOptions) {
       nodeId: envelope.from,
       profile: envelope.senderProfile,
       publicKey: envelope.accessPublicKey ?? '',
+      kemPublicKey: envelope.type === 'folder-access-request-v2' ? envelope.accessKemPublicKey : undefined,
       folderKeyHash: envelope.folderKeyHash,
       requestedAt: envelope.sentAt,
       requestId,

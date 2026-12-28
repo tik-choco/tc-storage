@@ -21,6 +21,9 @@ The app provides a drive-like interface for files and folders.
 - Show share links as QR codes.
 - Receive pending folder shares and save them into the workspace.
 
+The folder key is sent to an approved person with P-256 and ML-KEM-768 combined.
+[docs/folder-access-key-exchange.md](docs/folder-access-key-exchange.md) describes the method, how it works with older versions, and its limits.
+
 ## Sending Large Files
 
 "Send device files" transfers files directly to another device without adding them to TC Storage.

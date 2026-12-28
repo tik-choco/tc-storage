@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PendingShare } from '../src/app/appTypes.js'
 import { createAccessActions, type RequestKeyEntry } from '../src/app/appAccessActions.js'
+import { createHybridAccessRequestKey } from '../src/crypto/accessGrantHybrid.js'
+import { createHybridAccessPeers } from '../src/folder/hybridAccessPeers.js'
 import { createAccessRequestKey, encryptFolderKeyForRequest } from '../src/crypto/accessGrantCrypto.js'
 import { createInitialSnapshot } from '../src/storage/domain.js'
 import { applyStateUpdate, attackerDid, expectedFolderKeyHash, fixedFolderId, folderSecret, networkStub, otherDid, ownerDid, requesterDid, settingsStub } from './accessApprovalHelpers.js'
@@ -23,12 +25,13 @@ test('folder access grant is accepted only from the owner pinned in the invite',
   let folderKeys: Record<string, string> = {}
   let importKeys: Record<string, string> = {}
   const requestKey = await createAccessRequestKey()
-  const entry = { ...requestKey, folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'tc-storage-main', requestId: 'request-a' } satisfies RequestKeyEntry
+  const entry = { ...requestKey, hybrid: await createHybridAccessRequestKey(), folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'tc-storage-main', requestId: 'request-a' } satisfies RequestKeyEntry
   const accessRequestKeysRef = { current: { 'request-a': entry, [`tc-storage-main:folder:${fixedFolderId}`]: entry } }
   const actions = createAccessActions({
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: folderKeys },
     networkRef: { current: networkStub() },
@@ -124,12 +127,13 @@ test('folder access grant marks only the pending invite in the granted room', as
   let folderKeys: Record<string, string> = {}
   let importKeys: Record<string, string> = {}
   const requestKey = await createAccessRequestKey()
-  const entry = { ...requestKey, folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'room-a', requestId: 'request-a' } satisfies RequestKeyEntry
+  const entry = { ...requestKey, hybrid: await createHybridAccessRequestKey(), folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'room-a', requestId: 'request-a' } satisfies RequestKeyEntry
   const accessRequestKeysRef = { current: { 'request-a': entry, [`room-a:folder:${fixedFolderId}`]: entry } }
   const actions = createAccessActions({
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: folderKeys },
     networkRef: { current: networkStub() },
@@ -184,12 +188,13 @@ test('shared-approval access grant can come from a non-owner shared holder', asy
   let folderKeys: Record<string, string> = {}
   let importKeys: Record<string, string> = {}
   const requestKey = await createAccessRequestKey()
-  const entry = { ...requestKey, accessGrantMode: 'shared' as const, folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'tc-storage-main', requestId: 'request-a' } satisfies RequestKeyEntry
+  const entry = { ...requestKey, hybrid: await createHybridAccessRequestKey(), accessGrantMode: 'shared' as const, folderId: fixedFolderId, folderKeyHash: expectedFolderKeyHash, ownerNodeId: ownerDid, roomId: 'tc-storage-main', requestId: 'request-a' } satisfies RequestKeyEntry
   const accessRequestKeysRef = { current: { 'request-a': entry, [`tc-storage-main:folder:${fixedFolderId}`]: entry } }
   const actions = createAccessActions({
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: folderKeys },
     networkRef: { current: networkStub() },

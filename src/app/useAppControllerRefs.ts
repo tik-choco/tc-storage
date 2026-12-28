@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks'
 import { loadFolderAccessGrants } from '../folder/folderAccessGrants.js'
+import { createHybridAccessPeers } from '../folder/hybridAccessPeers.js'
 import type { HandledAccessRequest, RequestKeyEntry } from './appAccessActions.js'
 import type { BrowserDragItem, FolderAccessMode, PendingShare } from './appTypes.js'
 import type { FileContentFailure, FileContentPreloadQueue, FolderStateAnnouncement } from './appControllerTypes.js'
@@ -46,13 +47,15 @@ export function useAppControllerRefs<TNetwork>(options: AppControllerRefsOptions
   // once on mount -- useState's lazy initializer keeps this off the per-render path.
   const [initialFolderAccessGrants] = useState(loadFolderAccessGrants)
   const folderAccessGrantsRef = useRef(initialFolderAccessGrants)
+  const [initialHybridAccessPeers] = useState(createHybridAccessPeers)
+  const hybridAccessPeersRef = useRef(initialHybridAccessPeers)
   const dragItemRef = useRef<BrowserDragItem | null>(null)
   const dragItemsRef = useRef<BrowserDragItem[]>([])
 
   return {
     accessRequestKeysRef, autoImportCidsRef, autoImportFailuresRef, autoImportInFlightRef, dragItemRef, dragItemsRef,
     fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderAccessGrantsRef, folderAccessModesRef, folderKeysRef,
-    folderStateAnnouncementsRef, handledAccessRequestsRef,
+    folderStateAnnouncementsRef, handledAccessRequestsRef, hybridAccessPeersRef,
     helloResponseAtRef, importKeysRef, networkRef, pendingSharesRef, settingsRef, snapshotRef,
     syncInFlightRef, syncSignaturesRef, syncTimersRef,
   }

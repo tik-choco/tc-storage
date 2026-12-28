@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FolderAccessRequest, PendingShare } from '../src/app/appTypes.js'
 import { createAccessActions, type RequestKeyEntry } from '../src/app/appAccessActions.js'
+import { createHybridAccessRequestKey } from '../src/crypto/accessGrantHybrid.js'
+import { createHybridAccessPeers } from '../src/folder/hybridAccessPeers.js'
 import { createInitialSnapshot, makeFolder } from '../src/storage/domain.js'
 import { folderAccessGrantProof } from '../src/crypto/folderKeyProof.js'
 import { applyStateUpdate, attackerDid, expectedFolderKeyHash, fixedFolderId, folderSecret, networkStub, otherDid, ownerDid, requesterDid, settingsStub } from './accessApprovalHelpers.js'
@@ -24,6 +26,7 @@ test('shared-approval grant proof clears the request on other approvers', async 
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: { [folder.id]: 'shared-approval' } },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: folderSecret } },
     networkRef: { current: networkStub() },
@@ -94,6 +97,7 @@ test('owner-only grant proof from another shared holder does not clear owner req
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: { [folder.id]: 'approval' } },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: folderSecret } },
     networkRef: { current: networkStub() },
@@ -128,7 +132,7 @@ test('owner-only grant proof from another shared holder does not clear owner req
   assert.equal(accessRequests.length, 1)
 })
 
-test('shared-approval denial does not cancel the waiting invite', () => {
+test('shared-approval denial does not cancel the waiting invite', async () => {
   let pendingShares: PendingShare[] = [{
     type: 'folder-share',
     from: 'share-url',
@@ -145,6 +149,7 @@ test('shared-approval denial does not cancel the waiting invite', () => {
   }]
   const entry = {
     privateKey: {} as CryptoKey,
+    hybrid: await createHybridAccessRequestKey(),
     publicKey: 'public-a',
     accessGrantMode: 'shared' as const,
     folderId: fixedFolderId,
@@ -158,6 +163,7 @@ test('shared-approval denial does not cancel the waiting invite', () => {
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub() },
@@ -189,7 +195,7 @@ test('shared-approval denial does not cancel the waiting invite', () => {
   assert.deepEqual(Object.keys(accessRequestKeysRef.current).sort(), ['request-a', `tc-storage-main:folder:${fixedFolderId}`])
 })
 
-test('folder access denied clears the waiting fixed invite on the requester', () => {
+test('folder access denied clears the waiting fixed invite on the requester', async () => {
   let pendingShares: PendingShare[] = [{
     type: 'folder-share',
     from: 'share-url',
@@ -206,6 +212,7 @@ test('folder access denied clears the waiting fixed invite on the requester', ()
   const pendingSharesRef = { current: pendingShares }
   const entry = {
     privateKey: {} as CryptoKey,
+    hybrid: await createHybridAccessRequestKey(),
     publicKey: 'public-a',
     folderId: fixedFolderId,
     folderKeyHash: expectedFolderKeyHash,
@@ -219,6 +226,7 @@ test('folder access denied clears the waiting fixed invite on the requester', ()
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub() },

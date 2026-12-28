@@ -73,6 +73,8 @@ export type FolderAccessRequest = {
   nodeId: string
   profile?: ShareProfile
   publicKey: string
+  /** ML-KEM-768 public key; set only when the request uses the hybrid method. */
+  kemPublicKey?: string
   folderKeyHash?: string
   requestedAt: string
   requestId: string

@@ -43,7 +43,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 test('an unchanged note whose first store never finished gets its body back', async () => {
   const f = await fixture({ fetched: body })
   f.actions.importFromIndex(f.record)
-  await settle()
+  // Not a fixed delay: hashing takes longer when other test files keep the machine busy.
+  for (let attempt = 0; attempt < 100 && !f.snapshotRef.current.files[0].lastCid; attempt += 1) await settle()
   assert.deepEqual(f.saved, [{ cidFor: 'file-a', passphrase: 'dummy-moved-key' }])
   assert.equal(f.snapshotRef.current.files[0].lastCid, 'cid-restored')
   assert.equal(f.snapshotRef.current.files[0].version, 1)

@@ -52,6 +52,7 @@ type Runtime struct {
 
 	syncMu        sync.Mutex
 	folderKeys    map[string]string
+	hybridPeers   map[string]bool
 	remoteFolders map[string]domain.FolderRecord
 	remoteFiles   map[string]RemoteFile
 }
@@ -151,6 +152,7 @@ func NewRuntime(config Config) (*Runtime, error) {
 		identity:      config.Identity,
 		subscribers:   map[int]chan protocol.ShareEnvelope{},
 		folderKeys:    map[string]string{},
+		hybridPeers:   map[string]bool{},
 		remoteFolders: map[string]domain.FolderRecord{},
 		remoteFiles:   map[string]RemoteFile{},
 	}

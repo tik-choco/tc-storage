@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -71,7 +70,10 @@ func (r *Runtime) FetchFolderShare(ctx context.Context, shareURL string, progres
 	if err != nil {
 		return FolderShareResult{}, err
 	}
-	requestID := fmt.Sprintf("access-%d-%s", time.Now().UnixMilli(), hex.EncodeToString(randSuffix()))
+	hybridKey, err := protocol.CreateHybridAccessRequestKey()
+	if err != nil {
+		return FolderShareResult{}, err
+	}
 	request := protocol.ShareEnvelope{
 		Type:            "folder-access-request",
 		From:            r.nodeID,
@@ -83,12 +85,12 @@ func (r *Runtime) FetchFolderShare(ctx context.Context, shareURL string, progres
 		AccessGrantMode: orDefault(share.AccessGrantMode, "owner"),
 		FolderKeyHash:   share.FolderKeyHash,
 		TargetNodeID:    share.OwnerNodeID,
-		RequestID:       requestID,
+		RequestID:       hybridKey.RequestID(),
 		AccessPublicKey: reqKey.PublicKey,
 		SenderProfile:   &protocol.ShareProfile{Name: "tc-storage-cli"},
 	}
 
-	folderKey, grantCID, err := r.requestAndAwaitGrant(ctx, share, request, reqKey, envelopes, log)
+	folderKey, grantCID, err := r.requestAndAwaitGrant(ctx, share, request, reqKey, hybridKey, envelopes, log)
 	if err != nil {
 		return FolderShareResult{}, err
 	}
@@ -120,10 +122,11 @@ func (r *Runtime) requestAndAwaitGrant(
 	share protocol.PendingShare,
 	request protocol.ShareEnvelope,
 	reqKey protocol.AccessRequestKey,
+	hybridKey protocol.HybridAccessRequestKey,
 	envelopes <-chan protocol.ShareEnvelope,
 	log func(string, ...any),
 ) (folderKey, cid string, err error) {
-	if err := r.sendEnvelope(ctx, share.OwnerNodeID, request); err != nil {
+	if err := r.sendAccessRequest(ctx, share.OwnerNodeID, request, hybridKey); err != nil {
 		return "", "", err
 	}
 	log("access request sent — waiting for owner approval…")
@@ -139,12 +142,13 @@ func (r *Runtime) requestAndAwaitGrant(
 		case <-deadline:
 			return "", "", fmt.Errorf("timed out waiting for owner approval")
 		case <-resend.C:
-			_ = r.sendEnvelope(ctx, share.OwnerNodeID, request)
+			_ = r.sendAccessRequest(ctx, share.OwnerNodeID, request, hybridKey)
 		case env := <-envelopes:
 			if env.Type == "folder-access-denied" && env.RequestID == request.RequestID {
 				return "", "", fmt.Errorf("owner denied the access request")
 			}
-			if env.Type != "folder-access-grant" || env.RequestID != request.RequestID {
+			hybrid := env.Type == "folder-access-grant-v2"
+			if (!hybrid && env.Type != "folder-access-grant") || env.RequestID != request.RequestID {
 				continue
 			}
 			if env.From != share.OwnerNodeID {
@@ -153,17 +157,67 @@ func (r *Runtime) requestAndAwaitGrant(
 			if env.AccessGrantPublicKey == "" || env.AccessGrantIv == "" || env.AccessGrantCipherText == "" {
 				continue
 			}
-			key, decErr := protocol.DecryptFolderKeyGrant(env.AccessGrantCipherText, env.AccessGrantIv, reqKey.Private, env.AccessGrantPublicKey)
+			var key string
+			var decErr error
+			if hybrid {
+				if env.AccessVersion != protocol.AccessGrantVersion || env.AccessSuite != protocol.AccessGrantSuite {
+					continue
+				}
+				key, decErr = protocol.DecryptFolderKeyHybrid(protocol.HybridAccessGrant{
+					CipherText:    env.AccessGrantCipherText,
+					Iv:            env.AccessGrantIv,
+					KemCipherText: env.AccessGrantKemCipherText,
+					PublicKey:     env.AccessGrantPublicKey,
+				}, hybridKey, protocol.HybridGrantContext{
+					RoomID:          share.RoomID,
+					FolderID:        share.FolderID,
+					FolderKeyHash:   share.FolderKeyHash,
+					RequestID:       request.RequestID,
+					RequesterNodeID: r.nodeID,
+					ApproverNodeID:  env.From,
+				})
+			} else {
+				if r.isHybridPeer(env.From) {
+					log("ignored a P-256-only grant: this owner is known to support the hybrid method")
+					continue
+				}
+				key, decErr = protocol.DecryptFolderKeyGrant(env.AccessGrantCipherText, env.AccessGrantIv, reqKey.Private, env.AccessGrantPublicKey)
+			}
 			if decErr != nil {
 				return "", "", fmt.Errorf("decrypt grant: %w", decErr)
 			}
 			if !protocol.MatchesFolderKeyHash(share.FolderID, key, share.FolderKeyHash) {
 				return "", "", fmt.Errorf("granted folder key failed hash verification")
 			}
+			if hybrid {
+				if err := r.confirmHybridPeer(env.From); err != nil {
+					log("could not record that this owner supports the hybrid method: %v", err)
+				}
+			}
 			log("access granted — folder key received")
 			return key, env.CID, nil
 		}
 	}
+}
+
+// sendAccessRequest offers both methods at once instead of falling back after a
+// timeout: whoever can drop messages could force a timeout. An owner that
+// supports the hybrid method ignores the P-256-only request because of its
+// request id; an older one ignores the hybrid type and answers the other.
+func (r *Runtime) sendAccessRequest(ctx context.Context, owner string, request protocol.ShareEnvelope, hybridKey protocol.HybridAccessRequestKey) error {
+	hybrid := request
+	hybrid.Type = "folder-access-request-v2"
+	hybrid.AccessVersion = protocol.AccessGrantVersion
+	hybrid.AccessSuite = protocol.AccessGrantSuite
+	hybrid.AccessPublicKey = hybridKey.PublicKey
+	hybrid.AccessKemPublicKey = hybridKey.KemPublicKey
+	if err := r.sendEnvelope(ctx, owner, hybrid); err != nil {
+		return err
+	}
+	if r.isHybridPeer(owner) {
+		return nil
+	}
+	return r.sendEnvelope(ctx, owner, request)
 }
 
 func (r *Runtime) awaitFolderStateCID(ctx context.Context, share protocol.PendingShare, envelopes <-chan protocol.ShareEnvelope, timeout time.Duration) (string, error) {
@@ -327,10 +381,4 @@ func orDefault(value, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-func randSuffix() []byte {
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return b
 }

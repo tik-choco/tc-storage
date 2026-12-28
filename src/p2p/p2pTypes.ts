@@ -20,7 +20,7 @@ export type ShareProfile = {
 }
 
 export type ShareEnvelope = {
-  type: 'hello' | 'folder-share' | 'file-share' | 'folder-state' | 'folder-change' | 'file-content-repair-request' | 'folder-access-request' | 'folder-access-grant' | 'folder-access-denied'
+  type: 'hello' | 'folder-share' | 'file-share' | 'folder-state' | 'folder-change' | 'file-content-repair-request' | 'folder-access-request' | 'folder-access-request-v2' | 'folder-access-grant' | 'folder-access-grant-v2' | 'folder-access-denied'
   from: string
   roomId: string
   sentAt: string
@@ -47,6 +47,12 @@ export type ShareEnvelope = {
   accessGrantPublicKey?: string
   accessGrantIv?: string
   accessGrantCipherText?: string
+  // Hybrid (v2) requests and grants only. The CLI signs with byte-wise sorted keys and this app
+  // with collation order, so new names must sort the same way in both.
+  accessGrantKemCipherText?: string
+  accessKemPublicKey?: string
+  accessSuite?: string
+  accessVersion?: number
 }
 
 export type NetworkState = {
@@ -71,5 +77,5 @@ export type NetworkState = {
 }
 
 export type BroadcastSharePayload = Omit<ShareEnvelope, 'type' | 'from' | 'roomId' | 'sentAt'> & {
-  type?: 'folder-share' | 'file-share' | 'folder-state' | 'folder-change' | 'file-content-repair-request' | 'folder-access-request' | 'folder-access-grant' | 'folder-access-denied'
+  type?: 'folder-share' | 'file-share' | 'folder-state' | 'folder-change' | 'file-content-repair-request' | 'folder-access-request' | 'folder-access-request-v2' | 'folder-access-grant' | 'folder-access-grant-v2' | 'folder-access-denied'
 }

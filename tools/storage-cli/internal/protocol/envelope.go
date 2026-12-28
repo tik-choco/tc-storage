@@ -38,6 +38,12 @@ type ShareEnvelope struct {
 	AccessGrantPublicKey  string `json:"accessGrantPublicKey,omitempty"`
 	AccessGrantIv         string `json:"accessGrantIv,omitempty"`
 	AccessGrantCipherText string `json:"accessGrantCipherText,omitempty"`
+
+	// folder-access-request-v2 and folder-access-grant-v2 only.
+	AccessGrantKemCipherText string `json:"accessGrantKemCipherText,omitempty"`
+	AccessKemPublicKey       string `json:"accessKemPublicKey,omitempty"`
+	AccessSuite              string `json:"accessSuite,omitempty"`
+	AccessVersion            int    `json:"accessVersion,omitempty"`
 }
 
 // SignEnvelope returns a copy of envelope with an Ed25519 signature over the

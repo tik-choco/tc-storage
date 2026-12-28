@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAccessActions, type RequestKeyEntry } from '../src/app/appAccessActions.js'
+import { createHybridAccessPeers } from '../src/folder/hybridAccessPeers.js'
 import { createInitialSnapshot, makeFolder } from '../src/storage/domain.js'
 import { applyStateUpdate, expectedFolderKeyHash, fixedFolderId, folderSecret, networkStub, otherDid, ownerDid, requesterDid, settingsStub } from './accessApprovalHelpers.js'
 
@@ -11,6 +12,7 @@ test('folder access request targets the owner pinned in the fixed invite', async
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -38,7 +40,8 @@ test('folder access request targets the owner pinned in the fixed invite', async
     autoImport: true,
   })
 
-  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request')
+  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request-v2')
+  assert.equal((broadcasts[1] as { type?: string }).type, 'folder-access-request')
   assert.equal((broadcasts[0] as { targetNodeId?: string }).targetNodeId, ownerDid)
   assert.equal((broadcasts[0] as { folderKeyHash?: string }).folderKeyHash, expectedFolderKeyHash)
   assert.equal(Object.values(accessRequestKeysRef.current)[0]?.ownerNodeId, ownerDid)
@@ -53,6 +56,7 @@ test('folder access request waits for local DID before recording a request key',
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -96,6 +100,7 @@ test('folder access request no longer waits for a single active room, since the 
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -123,7 +128,8 @@ test('folder access request no longer waits for a single active room, since the 
     autoImport: true,
   })
 
-  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request')
+  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request-v2')
+  assert.equal((broadcasts[1] as { type?: string }).type, 'folder-access-request')
   assert.equal(Object.values(accessRequestKeysRef.current)[0]?.roomId, 'shared-room')
 })
 
@@ -134,6 +140,7 @@ test('folder access request is resent after the cooldown so a lost first send ca
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -161,11 +168,11 @@ test('folder access request is resent after the cooldown so a lost first send ca
   }
 
   await actions.requestFolderAccess(share)
-  assert.equal(broadcasts.length, 1)
+  assert.equal(broadcasts.length, 2)
 
   // Within the cooldown a repeat call must not spam the room.
   await actions.requestFolderAccess(share)
-  assert.equal(broadcasts.length, 1)
+  assert.equal(broadcasts.length, 2)
 
   // The mist send can fail silently (p2p.ts swallows per-peer failures), so once the cooldown
   // elapses without a grant the same request must go out again -- with the same requestId, which
@@ -174,12 +181,12 @@ test('folder access request is resent after the cooldown so a lost first send ca
     (entry as { sentAt?: number }).sentAt = 0
   }
   await actions.requestFolderAccess(share)
-  assert.equal(broadcasts.length, 2)
+  assert.equal(broadcasts.length, 4)
   assert.equal(
-    (broadcasts[1] as { requestId?: string }).requestId,
+    (broadcasts[2] as { requestId?: string }).requestId,
     (broadcasts[0] as { requestId?: string }).requestId,
   )
-  assert.equal((broadcasts[1] as { targetNodeId?: string }).targetNodeId, ownerDid)
+  assert.equal((broadcasts[2] as { targetNodeId?: string }).targetNodeId, ownerDid)
 })
 
 test('shared-approval access request broadcasts to connected shared peers', async () => {
@@ -189,6 +196,7 @@ test('shared-approval access request broadcasts to connected shared peers', asyn
     accessRequestKeysRef,
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -217,7 +225,8 @@ test('shared-approval access request broadcasts to connected shared peers', asyn
     autoImport: true,
   })
 
-  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request')
+  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request-v2')
+  assert.equal((broadcasts[1] as { type?: string }).type, 'folder-access-request')
   assert.equal((broadcasts[0] as { targetNodeId?: string }).targetNodeId, undefined)
   assert.equal((broadcasts[0] as { accessGrantMode?: string }).accessGrantMode, 'shared')
   assert.equal((broadcasts[0] as { folderKeyHash?: string }).folderKeyHash, expectedFolderKeyHash)
@@ -234,6 +243,7 @@ test('shared-approval access request is shown to a connected holder with the fol
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: { [folder.id]: 'shared-approval' } },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: folderSecret } },
     networkRef: { current: networkStub() },
@@ -279,6 +289,7 @@ test('shared-approval access request is ignored when the holder key does not mat
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: { [folder.id]: 'shared-approval' } },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: 'different-secret' } },
     networkRef: { current: networkStub() },
@@ -324,6 +335,7 @@ test('folder owner ignores access requests targeted at another owner', () => {
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: folderSecret } },
     networkRef: { current: networkStub() },

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FolderAccessRequest } from '../src/app/appTypes.js'
 import { createAccessActions } from '../src/app/appAccessActions.js'
+import { createHybridAccessPeers } from '../src/folder/hybridAccessPeers.js'
 import { createAccessRequestKey } from '../src/crypto/accessGrantCrypto.js'
 import { createInitialSnapshot, makeFolder } from '../src/storage/domain.js'
 import type { ShareEnvelope } from '../src/p2p/p2p.js'
@@ -16,6 +17,7 @@ test('requestFolderAccess does not broadcast once the folder key is already held
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [fixedFolderId]: folderSecret } },
     networkRef: { current: networkStub(broadcasts) },
@@ -54,6 +56,7 @@ test('requestFolderAccess still broadcasts when the folder key has not been gran
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef: { current: {} },
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: {} },
     networkRef: { current: networkStub(broadcasts) },
@@ -81,8 +84,7 @@ test('requestFolderAccess still broadcasts when the folder key has not been gran
     autoImport: true,
   })
 
-  assert.equal(broadcasts.length, 1)
-  assert.equal((broadcasts[0] as { type?: string }).type, 'folder-access-request')
+  assert.deepEqual(broadcasts.map((item) => (item as { type?: string }).type), ['folder-access-request-v2', 'folder-access-request'])
 })
 
 // --- Approver side: a resend of an already-decided request must replay silently --------------
@@ -103,6 +105,7 @@ async function approverFixture(broadcasts: unknown[]) {
     accessRequestKeysRef: { current: {} },
     folderAccessGrantsRef,
     folderAccessModesRef: { current: {} },
+    hybridAccessPeersRef: { current: createHybridAccessPeers() },
     handledAccessRequestsRef: { current: {} },
     folderKeysRef: { current: { [folder.id]: folderSecret } },
     networkRef: { current: networkStub(broadcasts) },

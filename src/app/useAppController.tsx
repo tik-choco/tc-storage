@@ -124,7 +124,7 @@ export function useAppController() {
   const {
     accessRequestKeysRef, autoImportCidsRef, autoImportFailuresRef, autoImportInFlightRef, dragItemRef, dragItemsRef,
     fileContentCacheRef, fileContentFailuresRef, fileContentLoadsRef, fileContentPreloadQueueRef, fileContentStorageRef, fileShareKeysRef, folderAccessGrantsRef, folderAccessModesRef, folderKeysRef,
-    folderStateAnnouncementsRef, handledAccessRequestsRef,
+    folderStateAnnouncementsRef, handledAccessRequestsRef, hybridAccessPeersRef,
     helloResponseAtRef, importKeysRef, networkRef, pendingSharesRef, settingsRef, snapshotRef,
     syncInFlightRef, syncSignaturesRef, syncTimersRef,
   } = useAppControllerRefs({ fileContentCache, fileShareKeys, folderAccessModes, folderKeys, importKeys, network, pendingShares, settings, snapshot })
@@ -149,6 +149,7 @@ export function useAppController() {
     folderAccessModesRef,
     folderKeysRef,
     handledAccessRequestsRef,
+    hybridAccessPeersRef,
     networkRef,
     openFolderAccessRequests: (folderId) => {
       setFolderPanelFolderId(folderId)

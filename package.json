@@ -12,6 +12,7 @@
     "test:escrow": "vitest run src/escrow"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.8.1",
     "@pixiv/three-vrm": "^3.4.2",
     "@tik-choco/mistlib": "0.8.0-beta.6",
     "@tik-choco/mistvault": "^0.4.2",
