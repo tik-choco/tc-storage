@@ -52,6 +52,7 @@ export function useAppControllerState() {
   const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null | undefined>(undefined)
   const [reorderTarget, setReorderTarget] = useState<BrowserReorderTarget | null>(null)
   const [notice, setNotice] = useState<Notice>({ tone: 'info', text: '' })
+  const [identityError, setIdentityError] = useState('')
   const [busy, setBusy] = useState('')
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null)
   const [downloadConfirmRequest, setDownloadConfirmRequest] = useState<DownloadConfirmRequest | null>(null)
@@ -66,12 +67,12 @@ export function useAppControllerState() {
   return {
     browserSortMode, browserViewMode, busy, currentFolderId, deleteRequest, detailFileId, downloadConfirmRequest, dragActive, dragItem, dropTargetFolderId,
     expandedPreviewOpen, fileContentCache, fileShareKeys, folderAccessModes, folderAccessRequests,
-    folderKeys, folderNameDraft, folderPanelFolderId, folderPanelMode, folderPanelOpen, folderPeers, importKeys,
+    folderKeys, folderNameDraft, folderPanelFolderId, folderPanelMode, folderPanelOpen, folderPeers, identityError, importKeys,
     joinedRooms, notice, onboardingOpen, pendingShares, popoverPositions, profileOpen, query, reorderTarget, selectedFileId, selectedItems,
     setBrowserSortMode, setBrowserViewMode, setBusy, setCurrentFolderId, setDeleteRequest, setDetailFileId, setDownloadConfirmRequest, setDragActive, setDragItem,
     setDropTargetFolderId, setExpandedPreviewOpen, setFileContentCache, setFileShareKeys, setFolderAccessModes,
     setFolderAccessRequests, setFolderKeys, setFolderNameDraft, setFolderPanelFolderId, setFolderPanelMode,
-    setFolderPanelOpen, setFolderPeers, setImportKeys, setJoinedRooms, setNotice, setOnboardingOpen, setPendingShares, setPopoverPositions,
+    setFolderPanelOpen, setFolderPeers, setIdentityError, setImportKeys, setJoinedRooms, setNotice, setOnboardingOpen, setPendingShares, setPopoverPositions,
     setProfileOpen, setQuery, setReorderTarget, setSelectedFileId, setSelectedItems, setSettings, setSettingsDraft,
     setSettingsOpen, setShareImportProgress, setSnapshot, setThemePreference, settings, settingsDraft, settingsOpen,
     shareImportProgress, snapshot,

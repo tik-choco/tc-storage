@@ -60,12 +60,14 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
 
   const forbidden = async (): Promise<never> => { throw new Error('peer-readable storage must not be used') }
   const peerCalls: string[] = []
+  const writes: string[] = []
   const mist = {
     storage_kv_get: async (key: string) => {
       if (failures.read) throw new Error('kv busy')
       return kv.get(key)
     },
     storage_kv_set: async (key: string, bytes: Uint8Array) => {
+      writes.push(key)
       if (failures.write) throw new Error('quota')
       if (!failures.dropWrites) kv.set(key, bytes)
     },
@@ -100,6 +102,9 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
     locks,
     store,
     storage,
+    /** Attempts to write to the key-value store. */
+    writes,
+    snapshot: () => ({ local: new Map(local), kv: new Map(kv), files: new Map(files) }),
     pointer: () => local.get(sharedDidIdentityCidKey),
     mirrorDid: () => (JSON.parse(local.get(mirrorKey) ?? 'null') as DidIdentity | null)?.did,
     kvDid: () => {
@@ -213,6 +218,49 @@ test('shared DID: a local identity is still minted when nothing shared is known 
   origin.failures.read = true
   assert.equal((await origin.start()).did, origin.mirrorDid())
   assert.equal(origin.pointer(), undefined)
+})
+
+test('shared DID: a lost key is reported and nothing is minted or written', async () => {
+  for (const pointer of [sharedDidIdentityKvPointer, rootCid, ` ${sharedDidIdentityKvPointer}\n`]) {
+    const origin = fakeOrigin({ pointer })
+    origin.storage.setItem('tc-chat-did-identity-v1', '{"v":2}')
+    const before = origin.snapshot()
+    for (let start = 0; start < 2; start += 1) {
+      await assert.rejects(origin.start(), /共有IDの鍵.*新しいIDは作成していません/)
+      assert.deepEqual(origin.snapshot(), before)
+    }
+    assert.deepEqual(origin.writes, [])
+  }
+})
+
+test('shared DID: a lost record is restored from the mirror of another app', async () => {
+  const chat = await createDidIdentity()
+  const lingo = await createDidIdentity()
+  for (const pointer of [sharedDidIdentityKvPointer, rootCid]) {
+    const origin = fakeOrigin({ pointer })
+    origin.storage.setItem('tc-lingo-did-identity-v1', JSON.stringify(lingo))
+    origin.storage.setItem('tc-chat-did-identity-v1', JSON.stringify(chat))
+    assert.deepEqual(await origin.start(), chat)
+    assert.equal(origin.mirrorDid(), chat.did)
+    assert.equal(origin.kvDid(), chat.did)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+  }
+  // Its own mirror comes first.
+  const own = fakeOrigin({ pointer: sharedDidIdentityKvPointer, mirror: lingo })
+  own.storage.setItem('tc-chat-did-identity-v1', JSON.stringify(chat))
+  assert.deepEqual(await own.start(), lingo)
+  assert.equal(own.kvDid(), lingo.did)
+})
+
+test('shared DID: a pointer that appears while the record is read stops minting', async () => {
+  const origin = fakeOrigin()
+  const store = { ...origin.store, readRecord: async () => {
+    origin.storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
+    return undefined
+  } }
+  await assert.rejects(resolveDidIdentity(store, origin.storage, origin.locks), /共有IDの鍵/)
+  assert.equal(origin.mirrorDid(), undefined)
+  assert.equal(origin.kv.size, 0)
 })
 
 test('shared DID: an interrupted move keeps the DID and is finished on the next start', async () => {

@@ -84,6 +84,7 @@ interface AppEffectsOptions {
   setExpandedPreviewOpen: Dispatch<StateUpdater<boolean>>
   setFolderKeys: Dispatch<StateUpdater<Record<string, string>>>
   setFolderNameDraft: Dispatch<StateUpdater<string | null>>
+  setIdentityError: Dispatch<StateUpdater<string>>
   setNotice: Dispatch<StateUpdater<Notice>>
   setSelectedFileId: Dispatch<StateUpdater<string | null>>
   setSettings: Dispatch<StateUpdater<AppSettings>>
@@ -113,7 +114,7 @@ export function useAppEffects(options: AppEffectsOptions): void {
     network, networkRef, networkMode, pendingShares, pendingSharesRef, preloadFileContent, preloadFolderContents,
     previewFiles, profileOpen, requestFolderAccess, scheduleFolderSync, selectedFile, selectedFileId, selectedPreviewFile,
     selectFolder, setCurrentFolderId, setDetailFileId, setExpandedPreviewOpen, setFolderKeys,
-    setFolderNameDraft, setNotice, setSelectedFileId, setSettings, setSettingsDraft, settings, settingsOpen,
+    setFolderNameDraft, setIdentityError, setNotice, setSelectedFileId, setSettings, setSettingsDraft, settings, settingsOpen,
     setSnapshot, settingsRef, snapshot, snapshotLoadedFromStorage, snapshotRef, stablePeerCount, stablePeerKey, syncSignaturesRef, syncTimersRef,
   } = options
   const lastFailedThumbnailRetryPeerKeyRef = useRef('')
@@ -153,7 +154,10 @@ export function useAppEffects(options: AppEffectsOptions): void {
           : current
       ))
       void reconcileSharedDidIdentity(store)
-    }).catch((error) => setNotice({ tone: 'error', text: describeError(error, 'Ed25519 DIDの準備に失敗しました') }))
+    }).catch((error) => {
+      // Not a notice: the next one, or opening a folder, would hide it while the app still has no DID.
+      if (!cancelled) setIdentityError(describeError(error, 'Ed25519 DIDの準備に失敗しました'))
+    })
     return () => { cancelled = true }
   }, [])
   useEffect(() => {

@@ -39,6 +39,7 @@ export function AppLayout({ controller: c }: AppLayoutProps) {
         onToggleTheme={c.toggleTheme}
       />
       <section class="main-column">
+        {c.identityError ? <p class="identity-error" role="alert">{c.identityError}</p> : null}
         <BrowserPanel
           busy={c.busy}
           currentFolder={c.currentFolder}

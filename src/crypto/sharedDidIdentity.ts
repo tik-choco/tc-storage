@@ -14,7 +14,10 @@
  *    when there is no shared record; a different shared record is left alone.
  *  - local mirror absent, shared record present: the shared identity is
  *    adopted and mirrored locally (new app on this device).
- *  - neither present: a fresh identity is minted and then published.
+ *  - neither present, but the pointer says there was a record: the key is taken
+ *    from another app's mirror. If none has it, nothing is minted or written,
+ *    because every other app would follow the new DID.
+ *  - neither present and no pointer: a fresh identity is minted and then published.
  *
  * Earlier versions stored the record as blocks and kept its CID as the
  * pointer. Such a record is read from this device only, moved to the
@@ -40,6 +43,9 @@ export const sharedDidIdentityCidKey = 'tc-shared-did-identity-cid-v1'
 export const sharedDidIdentityKvKey = 'tc-shared-did-identity-v1'
 export const sharedDidIdentityKvPointer = `kv:${sharedDidIdentityKvKey}`
 
+/** Mirrors of the other apps on this origin, in mistseed's order. */
+const otherMirrorKeys = ['tc-linkai', 'tc-chat', 'tc-vrm-viewer', 'tc-news', 'tc-vrsns2', 'tc-town', 'tc-lingo'].map((app) => `${app}-did-identity-v1`)
+
 /** How long to wait for another tab or app that is moving the record. */
 const lockTimeoutMs = 30_000
 
@@ -49,8 +55,9 @@ const jsonDecoder = new TextDecoder()
 /**
  * The identity to run with. Without a local mirror the shared record is looked
  * up first, so that a new install joins the DID the other apps already use.
- * Throws when a shared record is known to exist but cannot be read: minting
- * another DID then would split this app from the others for good.
+ * Throws when a shared record is known to exist but cannot be read, or is lost
+ * together with every mirror: minting another DID then would split this app
+ * from the others for good, or replace the DID of all of them.
  */
 export async function resolveDidIdentity(store: SharedIdentityStore, storage: JsonStorage = localStorage, locks = browserLocks()): Promise<DidIdentity> {
   return loadStoredDidIdentity(storage) ?? withRecordLock(locks, async () => {
@@ -62,6 +69,12 @@ export async function resolveDidIdentity(store: SharedIdentityStore, storage: Js
       } catch (error) {
         if (storage.getItem(sharedDidIdentityCidKey)?.trim()) throw error
         console.warn('tc-storage: shared DID identity is unavailable', error)
+      }
+      // Read the pointer only now: another app may have written it in the meantime.
+      if (!loadStoredDidIdentity(storage) && storage.getItem(sharedDidIdentityCidKey)?.trim()) {
+        const other = otherMirrorKeys.map((key) => parseStoredDidIdentity(storage.getItem(key))).find(Boolean)
+        if (!other) throw new Error('共有IDの鍵がこのブラウザに見つかりません。新しいIDは作成していません。ほかのTCアプリを開いて鍵が復旧した場合は、このページを再読み込みしてください')
+        storage.setItem(didIdentityMirrorKey, JSON.stringify(other))
       }
     }
     return ensureDidIdentity(storage)
