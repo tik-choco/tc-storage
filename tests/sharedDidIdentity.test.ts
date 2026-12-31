@@ -438,6 +438,12 @@ test('shared DID: a replaced DID is used on the next start and the old one is no
 
 const otherRoot = `bafyrei${'c'.repeat(52)}`
 const otherChunk = `bafkrei${'d'.repeat(52)}`
+const nextChunk = `bafkrei${'f'.repeat(52)}`
+/** A large file whose chunks end inside a CID, `at` characters into it. */
+const cutCid = (cid: string, at: number) => ({ files }: Origin) => {
+  files.set(otherChunk, encoder.encode(`link: ${cid.slice(0, at)}`))
+  files.set(nextChunk, encoder.encode(`${cid.slice(at)} end`))
+}
 const pins = (...roots: string[]) => encoder.encode(JSON.stringify({ v: 1, roots: Object.fromEntries(roots.map((root) => [root, {}])) }))
 
 type Origin = ReturnType<typeof fakeOrigin>
@@ -454,6 +460,10 @@ const references: Record<string, (origin: Origin) => void> = {
   'a localStorage value': ({ storage }) => storage.setItem('tc-example', `{"file":"${rootCid}"}`),
   'a localStorage key': ({ storage }) => storage.setItem(`tc-example:${chunkCid}`, '1'),
   'the content of another block': ({ files }) => files.set(otherChunk, encoder.encode(`link: ${rootCid}`)),
+  'the content of another block, cut early in the CID': cutCid(rootCid, 12),
+  'the content of another block, cut in the middle of the CID': cutCid(chunkCid, 30),
+  'the content of another block, cut late in the CID': cutCid(chunkCid, 50),
+  'an IndexedDB database with an empty name': ({ databases }) => { databases[''] = { files: [[1, { cid: chunkCid }]] } },
   'an IndexedDB key': ({ databases }) => { databases.example = { empty: [], files: [['other', 1], [['file', chunkCid], 1]] } },
   'an IndexedDB value': ({ databases }) => { databases.example = { files: [[1, { list: [null, { cid: rootCid }] }]] } },
   'an IndexedDB Map': ({ databases }) => { databases.example = { files: [[1, new Map([[rootCid, 1]])]] } },
@@ -496,6 +506,26 @@ test('shared DID: unrelated data does not keep the key, and all manifests of the
   assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
 })
 
+test("shared DID: mistseed's list of old records does not keep the key", async () => {
+  const identity = await createDidIdentity()
+  const listKey = 'tc-shared-did-identity-old-cids-v1'
+  const list = JSON.stringify([rootCid])
+  const origin = fakeOrigin({ pointer: rootCid, blocks: identity })
+  origin.storage.setItem(listKey, list)
+  origin.databases[''] = { files: [[1, 'unrelated']] }
+  assert.deepEqual(await origin.start(), identity)
+  assert.equal(origin.files.size, 0)
+  assert.equal(origin.storage.getItem(listKey), list)
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+
+  // Any other reference still counts.
+  const used = fakeOrigin({ pointer: rootCid, blocks: identity })
+  used.storage.setItem(listKey, list)
+  used.storage.setItem('tc-example', rootCid)
+  assert.deepEqual(await used.start(), identity)
+  assert.equal(used.files.size, 2)
+})
+
 test('shared DID: nothing changes while the use of the blocks cannot be checked', async () => {
   const identity = await createDidIdentity()
   const obstacles: Record<string, (origin: Origin) => () => void> = {
@@ -515,6 +545,11 @@ test('shared DID: nothing changes while the use of the blocks cannot be checked'
       databases.example = { files: [] }
       failures.database = true
       return () => { failures.database = false }
+    },
+    'database without a name': ({ indexedDb }) => {
+      const { databases } = indexedDb
+      indexedDb.databases = async () => [{ name: undefined as unknown as string, version: 1 }]
+      return () => { indexedDb.databases = databases }
     },
     'record that is still being stored': ({ files, recent }) => {
       files.set(otherRoot, manifest('tc-shared', files.get(chunkCid)!.length))

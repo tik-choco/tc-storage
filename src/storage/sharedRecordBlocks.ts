@@ -3,7 +3,7 @@
  *
  * Blocks are addressed by their content, so a user's file with the same bytes (a backup of the record under
  * another name, for example) shares the chunk with the record. The blocks are therefore deleted only when nothing
- * else on this origin refers to them. Same conditions as tc-chat's retiredIdentities.ts.
+ * else on this origin refers to them. The conditions are those of docs/shared-blocks.md in tik-choco/mistseed.
  *
  * Everything is read from this device directly. storage_kv_get reports an entry that it cannot open as absent, and
  * storage_unpin writes back the list of pins as this tab knows it, which loses the pins of other tabs.
@@ -13,6 +13,8 @@ import { findSingleChunk, openBlocks, openDirectory, readBlock, unlessMissing } 
 
 /** The names under which the tc-* apps stored the record. */
 const recordNames = ['tc-shared', 'did-identity.json']
+/** mistseed's list of records that it checks again later. It needs none of their blocks. */
+const oldCidsKey = 'tc-shared-did-identity-old-cids-v1'
 const metaDirectory = 'mistlib-meta'
 /** mistlib's file for the key-value entry "pins". */
 const pinsFile = 'm_70696e73'
@@ -26,7 +28,12 @@ const latin1 = new TextDecoder('latin1')
 const utf8 = new TextDecoder()
 
 const toHex = (text: string) => [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-const mentions = (text: string, cids: string[]) => cids.some((cid) => text.includes(cid))
+/** Both halves of each text: a CID may be cut where a file continues in its next chunk, which leaves one half whole. */
+const halvesOf = (texts: string[]) => texts.flatMap((text) => {
+  const middle = Math.ceil(text.length / 2)
+  return [text.slice(0, middle), text.slice(middle)]
+})
+const mentions = (text: string, halves: string[]) => halves.some((half) => text.includes(half))
 
 /**
  * Deletes the record while the shared pointer still refers to its manifest `root`. Keeps every block when anything
@@ -94,24 +101,26 @@ async function findRecordManifests(directory: FileSystemDirectoryHandle, root: s
 }
 
 /**
- * Whether localStorage or the key-value store, including the pins, names one of the CIDs. The shared pointer and the
- * pin of `root` itself do not count: older versions of tc-storage pinned every record that they shared.
+ * Whether localStorage or the key-value store, including the pins, names one of the CIDs. The shared pointer, mistseed's
+ * list and the pin of `root` itself do not count: older versions of tc-storage pinned every record that they shared.
  */
 async function isReferenced(cids: string[], root: string): Promise<boolean> {
+  const halves = halvesOf(cids)
   for (let index = 0; index < localStorage.length; index += 1) {
     const key = localStorage.key(index) ?? ''
-    if (key !== sharedDidIdentityCidKey && mentions(`${key}\n${localStorage.getItem(key) ?? ''}`, cids)) return true
+    if (key === sharedDidIdentityCidKey || key === oldCidsKey) continue
+    if (mentions(`${key}\n${localStorage.getItem(key) ?? ''}`, halves)) return true
   }
   const directory = await openDirectory(metaDirectory)
   // The record itself was just written there.
   if (!directory) throw new Error('The key-value store of mistlib was not found')
-  const hexCids = cids.map(toHex)
+  const hexHalves = halves.map(toHex)
   let referenced = false
   await forEachParallel(await fileNames(directory, 'm_'), async (name) => {
     const bytes = referenced ? undefined : await readBlock(directory, name)
     if (!bytes) return
     const text = name === pinsFile ? otherPins(bytes, root) : latin1.decode(bytes)
-    if (mentions(name, hexCids) || mentions(text, cids)) referenced = true
+    if (mentions(name, hexHalves) || mentions(text, halves)) referenced = true
   })
   return referenced
 }
@@ -126,14 +135,17 @@ function otherPins(bytes: Uint8Array, root: string): string {
 
 /** Whether another block or an IndexedDB entry of any app names one of the CIDs. Slow, but normally runs once per device. */
 async function isMentionedInContent(directory: FileSystemDirectoryHandle, cids: string[]): Promise<boolean> {
+  const halves = halvesOf(cids)
   let mentioned = false
   await forEachParallel(await fileNames(directory, 'baf'), async (name) => {
     const bytes = mentioned || cids.includes(name) ? undefined : await readBlock(directory, name)
-    if (bytes && mentions(latin1.decode(bytes), cids)) mentioned = true
+    if (bytes && mentions(latin1.decode(bytes), halves)) mentioned = true
   })
   if (mentioned) return true
   for (const { name } of await indexedDB.databases()) {
-    if (name && await databaseMentions(name, cids)) return true
+    // An empty name is a valid one.
+    if (name === undefined) throw new Error('An IndexedDB database without a name cannot be checked')
+    if (await databaseMentions(name, halves)) return true
   }
   return false
 }
@@ -160,16 +172,16 @@ function openDatabase(name: string): Promise<IDBDatabase> {
   })
 }
 
-async function databaseMentions(name: string, cids: string[]): Promise<boolean> {
+async function databaseMentions(name: string, halves: string[]): Promise<boolean> {
   const database = await openDatabase(name)
   // Never hold up another tab. Reading on fails then, and the check is repeated on the next start.
   database.onversionchange = () => database.close()
   const blobs: Blob[] = []
   try {
     for (const store of database.objectStoreNames) {
-      if (await storeMentions(database, store, cids, blobs)) return true
+      if (await storeMentions(database, store, halves, blobs)) return true
     }
-    for (const blob of blobs) if (mentions(latin1.decode(await blob.arrayBuffer()), cids)) return true
+    for (const blob of blobs) if (mentions(latin1.decode(await blob.arrayBuffer()), halves)) return true
     return false
   } finally {
     database.close()
@@ -177,19 +189,19 @@ async function databaseMentions(name: string, cids: string[]): Promise<boolean> 
 }
 
 /** Blobs can only be read asynchronously, which would end the transaction; they are collected in `blobs`. */
-function storeMentions(database: IDBDatabase, store: string, cids: string[], blobs: Blob[]): Promise<boolean> {
+function storeMentions(database: IDBDatabase, store: string, halves: string[], blobs: Blob[]): Promise<boolean> {
   const seen = new Set<object>()
   const search = (value: unknown): boolean => {
-    if (typeof value === 'string') return mentions(value, cids)
+    if (typeof value === 'string') return mentions(value, halves)
     if (typeof value !== 'object' || value === null || seen.has(value)) return false
     seen.add(value)
     if (value instanceof Blob) {
       blobs.push(value)
-      return value instanceof File && mentions(value.name, cids)
+      return value instanceof File && mentions(value.name, halves)
     }
-    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return mentions(latin1.decode(value as ArrayBuffer), cids)
+    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return mentions(latin1.decode(value as ArrayBuffer), halves)
     if (value instanceof Map || value instanceof Set) return [...value].some(search)
-    return Object.entries(value).some(([key, entry]) => mentions(key, cids) || search(entry))
+    return Object.entries(value).some(([key, entry]) => mentions(key, halves) || search(entry))
   }
   return new Promise((resolve, reject) => {
     const transaction = database.transaction(store)
