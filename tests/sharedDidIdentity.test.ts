@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { webcrypto } from 'node:crypto'
+import { createHash, webcrypto } from 'node:crypto'
 import { afterEach, test } from 'node:test'
 import { createDidIdentity, type DidIdentity } from '../src/crypto/didIdentity.js'
 import {
@@ -79,7 +79,7 @@ function fakeIndexedDb(databases: Record<string, Record<string, [unknown, unknow
 }
 
 /** A browser origin: localStorage, mistlib's key-value store, and the OPFS files of its blocks. */
-function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidIdentity; blocks?: DidIdentity } = {}) {
+function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidIdentity; blocks?: DidIdentity | Uint8Array } = {}) {
   const local = new Map<string, string>()
   if (options.pointer) local.set(sharedDidIdentityCidKey, options.pointer)
   if (options.mirror) local.set(mirrorKey, JSON.stringify(options.mirror))
@@ -91,14 +91,14 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
   /** Blocks that were stored just now; all others are a minute old. */
   const recent = new Set<string>()
   if (options.blocks) {
-    const record = encoder.encode(JSON.stringify(options.blocks))
+    const record = options.blocks instanceof Uint8Array ? options.blocks : encoder.encode(JSON.stringify(options.blocks))
     files.set(chunkCid, record)
     files.set(rootCid, manifest('did-identity.json', record.length))
     // Older versions always pinned the record that they shared.
     meta.set(pinsFile, encoder.encode(JSON.stringify({ v: 1, roots: { [rootCid]: {} } })))
     recent.add(rootCid)
   }
-  const failures = { read: false, write: false, dropWrites: false, openBlock: false, remove: false, database: false, file: '' }
+  const failures = { read: false, write: false, dropWrites: false, corruptWrites: false, openBlock: false, remove: false, database: false, file: '' }
   const removed: string[] = []
   const directory = (entries: () => Map<string, Uint8Array>) => ({
     keys: async function* () { yield* [...entries().keys()] },
@@ -147,7 +147,11 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
     storage_kv_set: async (key: string, bytes: Uint8Array) => {
       writes.push(key)
       if (failures.write) throw new Error('quota')
-      if (!failures.dropWrites) kv.set(key, bytes)
+      if (failures.dropWrites) return
+      // Same length and identity, different bytes.
+      const copy = bytes.slice()
+      if (failures.corruptWrites) copy[copy.length - 1] = 0x20
+      kv.set(key, copy)
     },
   }
   // Any other mistlib call (storage_add*, storage_get, init) is recorded and fails.
@@ -255,13 +259,36 @@ test('shared DID: neither side is overwritten when the shared key differs from t
   assert.equal(old.files.size, 0)
 })
 
-test('shared DID: the key-value record wins over a CID that an older app put back', async () => {
+test('shared DID: the KV record wins and the exact bytes of a different legacy DID are retired', async () => {
   const shared = await createDidIdentity()
-  const origin = fakeOrigin({ pointer: rootCid, mirror: shared, kv: shared, blocks: await createDidIdentity() })
+  const legacy = await createDidIdentity()
+  const bytes = encoder.encode(JSON.stringify(legacy, null, 2) + '\n')
+  const origin = fakeOrigin({ pointer: rootCid, kv: shared, blocks: bytes })
+  const key = `tc-retired-did-identity-v1:${createHash('sha256').update(bytes).digest('hex')}`
   assert.deepEqual(await origin.start(), shared)
   assert.equal(origin.kvDid(), shared.did)
+  assert.deepEqual(origin.writes, [key])
+  assert.deepEqual(origin.kv.get(key), bytes)
   assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
   assert.equal(origin.files.size, 0)
+})
+
+test('shared DID: a failed or inexact retired copy keeps the legacy blocks and pointer for retry', async () => {
+  const shared = await createDidIdentity()
+  const bytes = encoder.encode(JSON.stringify(await createDidIdentity()) + '\n')
+  for (const failure of ['write', 'dropWrites', 'corruptWrites'] as const) {
+    const origin = fakeOrigin({ pointer: rootCid, mirror: shared, kv: shared, blocks: bytes })
+    const files = new Map(origin.files)
+    origin.failures[failure] = true
+    assert.deepEqual(await origin.start(), shared)
+    assert.equal(origin.pointer(), rootCid, failure)
+    assert.deepEqual(origin.files, files, failure)
+    assert.equal(origin.kvDid(), shared.did)
+    origin.failures[failure] = false
+    assert.deepEqual(await origin.start(), shared)
+    assert.equal(origin.files.size, 0)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+  }
 })
 
 test('shared DID: the local identity is published when the blocks of the old record are gone', async () => {

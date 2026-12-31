@@ -1,6 +1,6 @@
 import { decryptJson, encryptJson, type EncryptedPayload } from '../crypto/crypto.js'
 import { loadStoredDidIdentity } from '../crypto/didIdentity.js'
-import { sharedDidIdentityKvKey, type SharedIdentityStore } from '../crypto/sharedDidIdentity.js'
+import type { SharedIdentityStore } from '../crypto/sharedDidIdentity.js'
 import { stripFileContent, type FileBundle, type FileRecord, type FolderBundle, type FolderRecord } from './domain.js'
 import { readLocalFile } from './localBlocks.js'
 import { deleteSharedRecord } from './sharedRecordBlocks.js'
@@ -285,8 +285,8 @@ export function createSharedIdentityStore(
   loadKv: () => Promise<Pick<MistModule, 'storage_kv_get' | 'storage_kv_set'>> = loadMistModule,
 ): SharedIdentityStore {
   return {
-    readRecord: async () => (await (await loadKv()).storage_kv_get(sharedDidIdentityKvKey)) ?? undefined,
-    writeRecord: async (bytes) => (await loadKv()).storage_kv_set(sharedDidIdentityKvKey, bytes),
+    readRecord: async (key) => (await (await loadKv()).storage_kv_get(key)) ?? undefined,
+    writeRecord: async (key, bytes) => (await loadKv()).storage_kv_set(key, bytes),
     readLegacyFile: readLocalFile,
     deleteLegacyRecord: deleteSharedRecord,
   }

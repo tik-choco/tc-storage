@@ -23,14 +23,16 @@
  * pointer. Such a record is read from this device only, moved to the
  * key-value store, and its blocks are deleted unless other data on this origin,
  * such as a user's file with the same content, needs them. If the key-value
- * store already has a valid record, that one wins.
+ * store already has a valid record, that one wins. A different legacy DID
+ * is kept separately under the same key as in tc-chat.
  */
+import { sha256Hex } from './crypto.js'
 import { didIdentityMirrorKey, ensureDidIdentity, loadStoredDidIdentity, parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
 
 /** Nothing here may involve peers. Reads must throw on failure; undefined means "does not exist". */
 export type SharedIdentityStore = {
-  readRecord: () => Promise<Uint8Array | undefined>
-  writeRecord: (bytes: Uint8Array) => Promise<void>
+  readRecord: (key: string) => Promise<Uint8Array | undefined>
+  writeRecord: (key: string, bytes: Uint8Array) => Promise<void>
   readLegacyFile: (cid: string) => Promise<Uint8Array | undefined>
   /** Keeps the blocks when anything else uses them, and throws when that cannot be checked. */
   deleteLegacyRecord: (cid: string) => Promise<void>
@@ -116,16 +118,18 @@ async function withRecordLock<T>(locks: Locks | undefined, run: () => Promise<T>
 
 async function readSharedIdentity(store: SharedIdentityStore, storage: JsonStorage): Promise<DidIdentity | undefined> {
   const pointer = storage.getItem(sharedDidIdentityCidKey)?.trim()
-  const record = await store.readRecord()
+  const record = await store.readRecord(sharedDidIdentityKvKey)
   const saved = parseRecord(record)
   // There is something, perhaps the only copy of a key: neither replace it nor treat it as missing.
   if (record && !saved) throw new Error('Shared DID identity record is not readable')
   if (pointer === sharedDidIdentityKvPointer) return saved
-  const legacy = pointer ? parseRecord(await store.readLegacyFile(pointer)) : undefined
+  const legacyBytes = pointer ? await store.readLegacyFile(pointer) : undefined
+  const legacy = parseRecord(legacyBytes)
   const identity = saved ?? legacy
   if (!identity) return undefined
   try {
     if (!saved) await writeSharedIdentity(store, identity)
+    else if (legacyBytes && legacy && legacy.did !== saved.did) await retireLegacyRecord(store, legacyBytes)
     // Another app may replace the pointer while this is running; the next start handles that one.
     const isUnchanged = () => (storage.getItem(sharedDidIdentityCidKey)?.trim() || undefined) === (pointer || undefined)
     // The pointer changes last: it is the only way to find the blocks if deleting them has to be retried.
@@ -138,10 +142,20 @@ async function readSharedIdentity(store: SharedIdentityStore, storage: JsonStora
   return identity
 }
 
+// Hash and preserve the original bytes: parsing and re-encoding can change the record.
+async function retireLegacyRecord(store: SharedIdentityStore, bytes: Uint8Array): Promise<void> {
+  const key = `tc-retired-did-identity-v1:${await sha256Hex(bytes)}`
+  await store.writeRecord(key, bytes)
+  const copy = await store.readRecord(key)
+  if (copy?.length !== bytes.length || !bytes.every((byte, index) => copy[index] === byte)) {
+    throw new Error('Retired DID identity could not be read back intact')
+  }
+}
+
 /** Returns only after the written record has been read back. */
 async function writeSharedIdentity(store: SharedIdentityStore, identity: DidIdentity): Promise<void> {
-  await store.writeRecord(jsonEncoder.encode(JSON.stringify(identity)))
-  if (parseRecord(await store.readRecord())?.privateKeyPkcs8 !== identity.privateKeyPkcs8) {
+  await store.writeRecord(sharedDidIdentityKvKey, jsonEncoder.encode(JSON.stringify(identity)))
+  if (parseRecord(await store.readRecord(sharedDidIdentityKvKey))?.privateKeyPkcs8 !== identity.privateKeyPkcs8) {
     throw new Error('Shared DID identity could not be read back')
   }
 }
