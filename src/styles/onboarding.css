@@ -98,6 +98,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  /* Keep the title clear of the absolutely positioned .ob-close: it covers
+     the card's right 46px, of which .ob-body's side padding covers a part. */
+  padding-right: 26px;
   color: var(--accent);
 }
 
@@ -428,6 +431,10 @@
   .ob-body {
     padding: 20px 18px 16px;
     gap: 12px;
+  }
+
+  .ob-step-head {
+    padding-right: 36px;
   }
 
   .ob-footer {
