@@ -20,14 +20,63 @@ const decoder = new TextDecoder()
 const mirrorKey = 'tc-storage-did-identity-v1'
 const rootCid = `bafyrei${'b'.repeat(52)}`
 const chunkCid = `bafkrei${'a'.repeat(52)}`
-const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+const pinsFile = 'm_70696e73'
+const kvFile = (key: string) => `m_${Buffer.from(key).toString('hex')}`
+const browserGlobals = ['navigator', 'localStorage', 'indexedDB'] as const
+const globalDescriptors = browserGlobals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
 const originalWarn = console.warn
 
 afterEach(() => {
   console.warn = originalWarn
-  if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor)
-  else Reflect.deleteProperty(globalThis, 'navigator')
+  for (const [name, descriptor] of globalDescriptors) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else Reflect.deleteProperty(globalThis, name)
+  }
 })
+
+/** The manifest that mistlib writes for a file of one chunk (CBOR). */
+function manifest(name: string, size: number, chunk = chunkCid): Uint8Array {
+  const text = (value: string) => [...(value.length < 24 ? [0x60 + value.length] : [0x78, value.length]), ...encoder.encode(value)]
+  const length = size < 256 ? [0x18, size] : [0x19, size >> 8, size & 255]
+  return Uint8Array.from([0xa3, ...text('name'), ...text(name), ...text('size'), ...length, ...text('chunks'), 0x81, ...text(chunk)])
+}
+
+/** The parts of IndexedDB that the check uses. Databases are { name: { store: [key, value][] } }. */
+function fakeIndexedDb(databases: Record<string, Record<string, [unknown, unknown][]>>, failures: { database: boolean }) {
+  const request = (result: () => unknown) => {
+    const pending = { result: undefined as unknown, error: undefined as unknown, onsuccess: undefined as undefined | (() => void), onerror: undefined as undefined | (() => void) }
+    const settle = () => queueMicrotask(() => {
+      try {
+        pending.result = result()
+      } catch (error) {
+        pending.error = error
+        pending.onerror?.()
+        return
+      }
+      pending.onsuccess?.()
+    })
+    settle()
+    return { pending, settle }
+  }
+  return {
+    databases: async () => Object.keys(databases).map((name) => ({ name, version: 1 })),
+    open: (name: string) => request(() => {
+      if (failures.database) throw new DOMException('broken', 'UnknownError')
+      return {
+        objectStoreNames: Object.keys(databases[name]),
+        close: () => undefined,
+        transaction: (store: string) => ({ objectStore: () => ({ openCursor: () => {
+          let index = 0
+          const { pending, settle } = request(() => {
+            const entry = databases[name][store][index]
+            return entry ? { key: entry[0], value: entry[1], continue: () => { index += 1; settle() } } : null
+          })
+          return pending
+        } }) }),
+      }
+    }).pending,
+  }
+}
 
 /** A browser origin: localStorage, mistlib's key-value store, and the OPFS files of its blocks. */
 function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidIdentity; blocks?: DidIdentity } = {}) {
@@ -37,25 +86,54 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
   const kv = new Map<string, Uint8Array>()
   if (options.kv) kv.set(sharedDidIdentityKvKey, encoder.encode(JSON.stringify(options.kv)))
   const files = new Map<string, Uint8Array>()
+  /** Everything in mistlib-meta except the entries of `kv`. */
+  const meta = new Map<string, Uint8Array>()
+  /** Blocks that were stored just now; all others are a minute old. */
+  const recent = new Set<string>()
   if (options.blocks) {
-    files.set(chunkCid, encoder.encode(JSON.stringify(options.blocks)))
-    files.set(rootCid, encoder.encode(`dnameqdid-identity.jsonfchunks\u0081x;${chunkCid}`))
+    const record = encoder.encode(JSON.stringify(options.blocks))
+    files.set(chunkCid, record)
+    files.set(rootCid, manifest('did-identity.json', record.length))
+    // Older versions always pinned the record that they shared.
+    meta.set(pinsFile, encoder.encode(JSON.stringify({ v: 1, roots: { [rootCid]: {} } })))
+    recent.add(rootCid)
   }
-  const failures = { read: false, write: false, dropWrites: false, openBlock: false, remove: false }
-  const directory = {
-    getDirectoryHandle: async () => directory,
+  const failures = { read: false, write: false, dropWrites: false, openBlock: false, remove: false, database: false, file: '' }
+  const removed: string[] = []
+  const directory = (entries: () => Map<string, Uint8Array>) => ({
+    keys: async function* () { yield* [...entries().keys()] },
     getFileHandle: async (name: string) => {
-      if (failures.openBlock) throw new DOMException('busy', 'NotReadableError')
-      const content = files.get(name)
+      if (failures.file === name || (failures.openBlock && name.startsWith('baf'))) throw new DOMException('busy', 'NotReadableError')
+      const content = entries().get(name)
       if (!content) throw new DOMException('missing', 'NotFoundError')
-      return { getFile: async () => new Blob([content.slice()]) }
+      return { getFile: async () => new File([content.slice()], name, { lastModified: Date.now() - (recent.has(name) ? 0 : 60_000) }) }
     },
     removeEntry: async (name: string) => {
       if (failures.remove) throw new DOMException('locked', 'NoModificationAllowedError')
-      files.delete(name)
+      removed.push(name)
+      entries().delete(name)
     },
+  })
+  const directories: Record<string, unknown> = {
+    'mistlib-blocks': directory(() => files),
+    'mistlib-meta': directory(() => new Map([...meta, ...[...kv].map(([key, bytes]) => [kvFile(key), bytes] as const)])),
   }
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { storage: { getDirectory: async () => directory } } })
+  const databases: Record<string, Record<string, [unknown, unknown][]>> = {}
+  const indexedDb = fakeIndexedDb(databases, failures)
+  const root = { getDirectoryHandle: async (name: string) => {
+    if (!directories[name]) throw new DOMException('missing', 'NotFoundError')
+    return directories[name]
+  } }
+  const globals = {
+    navigator: { storage: { getDirectory: async () => root } },
+    localStorage: {
+      get length() { return local.size },
+      key: (index: number) => [...local.keys()][index] ?? null,
+      getItem: (key: string) => local.get(key) ?? null,
+    },
+    indexedDB: indexedDb,
+  }
+  for (const name of browserGlobals) Object.defineProperty(globalThis, name, { configurable: true, value: globals[name] })
   console.warn = () => undefined
 
   const forbidden = async (): Promise<never> => { throw new Error('peer-readable storage must not be used') }
@@ -96,15 +174,20 @@ function fakeOrigin(options: { pointer?: string; mirror?: DidIdentity; kv?: DidI
     },
   } as unknown as Pick<LockManager, 'request'>
   return {
+    databases,
+    indexedDb,
     files,
     failures,
     kv,
+    meta,
+    recent,
+    removed,
     locks,
     store,
     storage,
     /** Attempts to write to the key-value store. */
     writes,
-    snapshot: () => ({ local: new Map(local), kv: new Map(kv), files: new Map(files) }),
+    snapshot: () => ({ local: new Map(local), kv: new Map(kv), files: new Map(files), meta: new Map(meta) }),
     pointer: () => local.get(sharedDidIdentityCidKey),
     mirrorDid: () => (JSON.parse(local.get(mirrorKey) ?? 'null') as DidIdentity | null)?.did,
     kvDid: () => {
@@ -324,4 +407,129 @@ test('shared DID: a replaced DID is used on the next start and the old one is no
   await reconciled
   assert.equal(origin.kvDid(), replacement.did)
   assert.deepEqual(await origin.start(), replacement)
+})
+
+const otherRoot = `bafyrei${'c'.repeat(52)}`
+const otherChunk = `bafkrei${'d'.repeat(52)}`
+const pins = (...roots: string[]) => encoder.encode(JSON.stringify({ v: 1, roots: Object.fromEntries(roots.map((root) => [root, {}])) }))
+
+type Origin = ReturnType<typeof fakeOrigin>
+const references: Record<string, (origin: Origin) => void> = {
+  'a user file with the same content': ({ files }) => files.set(otherRoot, manifest('my-backup.json', files.get(chunkCid)!.length)),
+  'a user file with the chunk among others': ({ files }) => files.set(otherRoot, encoder.encode(`\u0082x;${chunkCid}x;${otherChunk}`)),
+  'a pin of another manifest of the record': ({ files, meta }) => {
+    files.set(otherRoot, manifest('tc-shared', files.get(chunkCid)!.length))
+    meta.set(pinsFile, pins(rootCid, otherRoot))
+  },
+  'a pin of the chunk': ({ meta }) => meta.set(pinsFile, pins(rootCid, chunkCid)),
+  'a key-value entry': ({ kv }) => kv.set('tc-example', encoder.encode(`{"file":"${rootCid}"}`)),
+  'the key of a key-value entry': ({ kv }) => kv.set(`tc-example:${rootCid}`, encoder.encode('1')),
+  'a localStorage value': ({ storage }) => storage.setItem('tc-example', `{"file":"${rootCid}"}`),
+  'a localStorage key': ({ storage }) => storage.setItem(`tc-example:${chunkCid}`, '1'),
+  'the content of another block': ({ files }) => files.set(otherChunk, encoder.encode(`link: ${rootCid}`)),
+  'an IndexedDB key': ({ databases }) => { databases.example = { empty: [], files: [['other', 1], [['file', chunkCid], 1]] } },
+  'an IndexedDB value': ({ databases }) => { databases.example = { files: [[1, { list: [null, { cid: rootCid }] }]] } },
+  'an IndexedDB Map': ({ databases }) => { databases.example = { files: [[1, new Map([[rootCid, 1]])]] } },
+  'an IndexedDB Set': ({ databases }) => { databases.example = { files: [[1, new Set([chunkCid])]] } },
+  'IndexedDB bytes': ({ databases }) => { databases.example = { files: [[1, { bytes: encoder.encode(`x${chunkCid}`) }]] } },
+  'an IndexedDB Blob': ({ databases }) => { databases.example = { files: [[1, { blob: new Blob([`x${rootCid}`]) }]] } },
+}
+
+for (const [name, refer] of Object.entries(references)) {
+  test(`shared DID: the blocks of an old record stay when they are used by ${name}`, async () => {
+    const identity = await createDidIdentity()
+    const origin = fakeOrigin({ pointer: rootCid, blocks: identity })
+    refer(origin)
+    const before = origin.snapshot()
+    assert.deepEqual(await origin.start(), identity)
+    assert.deepEqual(origin.files, before.files)
+    assert.deepEqual(origin.meta, before.meta)
+    assert.deepEqual(JSON.parse(decoder.decode(origin.files.get(chunkCid))), identity)
+    assert.equal(origin.kvDid(), identity.did)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+    assert.deepEqual(await origin.start(), identity)
+    assert.deepEqual(origin.files, before.files)
+  })
+}
+
+test('shared DID: unrelated data does not keep the key, and all manifests of the record are deleted after its chunk', async () => {
+  const identity = await createDidIdentity()
+  const origin = fakeOrigin({ pointer: rootCid, blocks: identity })
+  origin.files.set(otherRoot, manifest('tc-shared', origin.files.get(chunkCid)!.length))
+  const userRoot = `bafyrei${'e'.repeat(52)}`
+  const userFile = manifest('notes.txt', 40, otherChunk)
+  origin.files.set(userRoot, userFile)
+  origin.files.set(otherChunk, encoder.encode('unrelated'))
+  origin.meta.set(pinsFile, pins(rootCid, userRoot))
+  origin.storage.setItem('tc-example', userRoot)
+  origin.databases.example = { files: [[1, { cid: userRoot, blob: new Blob(['unrelated']) }]] }
+  assert.deepEqual(await origin.start(), identity)
+  assert.deepEqual(origin.removed, [chunkCid, rootCid, otherRoot])
+  assert.deepEqual([...origin.files.keys()].sort(), [otherChunk, userRoot].sort())
+  assert.equal(origin.pointer(), sharedDidIdentityKvPointer)
+})
+
+test('shared DID: nothing changes while the use of the blocks cannot be checked', async () => {
+  const identity = await createDidIdentity()
+  const obstacles: Record<string, (origin: Origin) => () => void> = {
+    'unreadable pins': ({ failures }) => { failures.file = pinsFile; return () => { failures.file = '' } },
+    'unknown pins': ({ meta }) => { meta.set(pinsFile, encoder.encode('{"v":2}')); return () => { meta.set(pinsFile, pins(rootCid)) } },
+    'unreadable manifest': ({ files, failures }) => {
+      files.set(otherRoot, manifest('notes.txt', 40, otherChunk))
+      failures.file = otherRoot
+      return () => { failures.file = ''; files.delete(otherRoot) }
+    },
+    'unreadable block': ({ files, failures }) => {
+      files.set(otherChunk, encoder.encode('unrelated'))
+      failures.file = otherChunk
+      return () => { failures.file = ''; files.delete(otherChunk) }
+    },
+    'unreadable database': ({ databases, failures }) => {
+      databases.example = { files: [] }
+      failures.database = true
+      return () => { failures.database = false }
+    },
+    'record that is still being stored': ({ files, recent }) => {
+      files.set(otherRoot, manifest('tc-shared', files.get(chunkCid)!.length))
+      recent.add(otherRoot)
+      return () => { recent.delete(otherRoot) }
+    },
+  }
+  for (const [name, obstruct] of Object.entries(obstacles)) {
+    const origin = fakeOrigin({ pointer: rootCid, blocks: identity })
+    const recover = obstruct(origin)
+    const files = new Map(origin.files)
+    for (let start = 0; start < 2; start += 1) {
+      assert.deepEqual(await origin.start(), identity, name)
+      assert.deepEqual(origin.files, files, name)
+      assert.equal(origin.pointer(), rootCid, name)
+    }
+    recover()
+    assert.deepEqual(await origin.start(), identity, name)
+    assert.equal(origin.files.size, 0, name)
+    assert.equal(origin.pointer(), sharedDidIdentityKvPointer, name)
+  }
+})
+
+test('shared DID: a change during the slow check keeps the blocks', async () => {
+  const identity = await createDidIdentity()
+  const changes: Record<string, (origin: Origin) => void> = {
+    ...references,
+    'another pointer': ({ storage }) => storage.setItem(sharedDidIdentityCidKey, otherRoot),
+  }
+  // Content that is only searched once is not looked at again.
+  for (const name of Object.keys(changes)) if (name.includes('IndexedDB') || name.includes('content of another')) delete changes[name]
+  for (const [name, change] of Object.entries(changes)) {
+    const origin = fakeOrigin({ pointer: rootCid, mirror: identity, blocks: identity })
+    let files = new Map<string, Uint8Array>()
+    origin.indexedDb.databases = async () => {
+      change(origin)
+      files = new Map(origin.files)
+      return []
+    }
+    await reconcileSharedDidIdentity(origin.store, origin.storage, origin.locks)
+    assert.ok(files.size >= 2, name)
+    assert.deepEqual(origin.files, files, name)
+    assert.equal(origin.pointer(), name === 'another pointer' ? otherRoot : sharedDidIdentityKvPointer, name)
+  }
 })

@@ -21,8 +21,9 @@
  *
  * Earlier versions stored the record as blocks and kept its CID as the
  * pointer. Such a record is read from this device only, moved to the
- * key-value store, and its blocks are deleted. If the key-value store already
- * has a valid record, that one wins.
+ * key-value store, and its blocks are deleted unless other data on this origin,
+ * such as a user's file with the same content, needs them. If the key-value
+ * store already has a valid record, that one wins.
  */
 import { didIdentityMirrorKey, ensureDidIdentity, loadStoredDidIdentity, parseStoredDidIdentity, type DidIdentity } from './didIdentity.js'
 
@@ -31,7 +32,8 @@ export type SharedIdentityStore = {
   readRecord: () => Promise<Uint8Array | undefined>
   writeRecord: (bytes: Uint8Array) => Promise<void>
   readLegacyFile: (cid: string) => Promise<Uint8Array | undefined>
-  deleteLegacyFile: (cid: string) => Promise<void>
+  /** Keeps the blocks when anything else uses them, and throws when that cannot be checked. */
+  deleteLegacyRecord: (cid: string) => Promise<void>
 }
 
 type JsonStorage = Pick<Storage, 'getItem' | 'setItem'>
@@ -124,12 +126,11 @@ async function readSharedIdentity(store: SharedIdentityStore, storage: JsonStora
   if (!identity) return undefined
   try {
     if (!saved) await writeSharedIdentity(store, identity)
-    // Another app may have replaced the pointer while this was running; the next start handles that one.
-    if ((storage.getItem(sharedDidIdentityCidKey)?.trim() || undefined) === (pointer || undefined)) {
-      // The pointer changes last: it is the only way to find the blocks if deleting them has to be retried.
-      if (pointer && legacy) await store.deleteLegacyFile(pointer)
-      storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
-    }
+    // Another app may replace the pointer while this is running; the next start handles that one.
+    const isUnchanged = () => (storage.getItem(sharedDidIdentityCidKey)?.trim() || undefined) === (pointer || undefined)
+    // The pointer changes last: it is the only way to find the blocks if deleting them has to be retried.
+    if (pointer && legacy && isUnchanged()) await store.deleteLegacyRecord(pointer)
+    if (isUnchanged()) storage.setItem(sharedDidIdentityCidKey, sharedDidIdentityKvPointer)
   } catch (error) {
     // The identity itself was read; the move is retried on the next start.
     console.warn('tc-storage: failed to move the shared DID identity', error)
